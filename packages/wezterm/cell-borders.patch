@@ -1,0 +1,2160 @@
+diff --git a/term/src/terminalstate/border.rs b/term/src/terminalstate/border.rs
+new file mode 100644
+index 0000000..bf7a143
+--- /dev/null
++++ b/term/src/terminalstate/border.rs
+@@ -0,0 +1,139 @@
++//! The cell border protocol: `DCS 1 + b cell-border ; OP ; FIELDS... ST`
++//! See `wezterm_cell::border` for the data model and the payload parser.
++use crate::{TerminalState, DCS, ST};
++use std::io::Write;
++use std::ops::Range;
++use std::sync::Arc;
++use wezterm_cell::border::{BorderCommand, BorderSet, FEATURES, NAMESPACE};
++use wezterm_cell::{Cell, CellAttributes};
++use wezterm_surface::{Line, SequenceNo};
++
++type Border = Option<Arc<BorderSet>>;
++
++fn same_border(a: &Border, b: &Border) -> bool {
++    match (a, b) {
++        (None, None) => true,
++        (Some(a), Some(b)) => Arc::ptr_eq(a, b) || a == b,
++        _ => false,
++    }
++}
++
++/// Maps the border set of a cell to its replacement, remembering the
++/// results so that cells that shared a border set continue to share one.
++struct BorderEdit<F: Fn(&mut BorderSet)> {
++    edit: F,
++    memo: Vec<(Border, Border)>,
++}
++
++impl<F: Fn(&mut BorderSet)> BorderEdit<F> {
++    fn apply(&mut self, current: &Border) -> Border {
++        if let Some((_, new)) = self.memo.iter().find(|(old, _)| same_border(old, current)) {
++            return new.clone();
++        }
++        let mut set = current.as_ref().map(|b| (**b).clone()).unwrap_or_default();
++        (self.edit)(&mut set);
++        let new = if set.is_empty() {
++            None
++        } else {
++            Some(Arc::new(set))
++        };
++        self.memo.push((current.clone(), new.clone()));
++        new
++    }
++
++    fn apply_to_line(&mut self, line: &mut Line, cols: Range<usize>, seqno: SequenceNo) {
++        let len = line.len();
++        let mut changed = false;
++        {
++            let cells = line.cells_mut_for_attr_changes_only();
++            for cell in cells
++                .iter_mut()
++                .take(cols.end.min(len))
++                .skip(cols.start.min(len))
++            {
++                let current = cell.attrs().border().cloned();
++                let new = self.apply(&current);
++                if !same_border(&current, &new) {
++                    cell.attrs_mut().set_border(new);
++                    changed = true;
++                }
++            }
++        }
++        // Cells beyond the end of the line are implicitly blank; they
++        // need to be materialized in order to carry a border.
++        let blank = self.apply(&None);
++        if blank.is_some() {
++            for x in cols.start.max(len)..cols.end {
++                let mut attrs = CellAttributes::blank();
++                attrs.set_border(blank.clone());
++                line.set_cell(x, Cell::blank_with_attrs(attrs), seqno);
++            }
++        }
++        if changed {
++            line.update_last_change_seqno(seqno);
++        }
++    }
++}
++
++impl TerminalState {
++    /// Handle the payload of a `DCS 1 + b` string.
++    /// Malformed and unsupported commands are ignored entirely.
++    pub(crate) fn cell_border(&mut self, payload: &[u8]) {
++        let Some(command) = BorderCommand::parse(payload) else {
++            if self.config.log_unknown_escape_sequences() {
++                log::warn!(
++                    "ignoring cell border command {:?}",
++                    String::from_utf8_lossy(payload)
++                );
++            }
++            return;
++        };
++
++        match command {
++            BorderCommand::Query => {
++                write!(self.writer, "{DCS}1+b{NAMESPACE};ok;1;{FEATURES}{ST}").ok();
++                self.writer.flush().ok();
++            }
++            BorderCommand::Pen { mask, stroke } => {
++                let mut set = self.pen.border().map(|b| (**b).clone()).unwrap_or_default();
++                set.set(mask, stroke);
++                self.pen.set_border(Some(Arc::new(set)));
++            }
++            BorderCommand::PenClear { mask } => {
++                if let Some(border) = self.pen.border() {
++                    let set = border.without(mask);
++                    self.pen.set_border(Some(Arc::new(set)));
++                }
++            }
++            BorderCommand::Set {
++                mask,
++                stroke,
++                rows,
++                cols,
++            } => self.edit_border_rectangle(rows, cols, move |set| set.set(mask, stroke)),
++            BorderCommand::Clear { mask, rows, cols } => {
++                self.edit_border_rectangle(rows, cols, move |set| set.clear(mask))
++            }
++        }
++    }
++
++    /// Change the borders of the cells in the rectangle whose top left
++    /// cell is the cursor position, clipped to the screen.
++    /// Neither the pen nor the cursor are changed.
++    fn edit_border_rectangle<F: Fn(&mut BorderSet)>(&mut self, rows: u16, cols: u16, edit: F) {
++        let seqno = self.seqno;
++        let x = self.cursor.x;
++        let y = self.cursor.y.max(0);
++        let screen = self.screen_mut();
++        let col_range = x.min(screen.physical_cols)..(x + cols as usize).min(screen.physical_cols);
++        let row_end = (y as usize + rows as usize).min(screen.physical_rows);
++        if col_range.is_empty() {
++            return;
++        }
++        let mut edit = BorderEdit { edit, memo: vec![] };
++        for row in y as usize..row_end {
++            let phys = screen.phys_row(row as crate::VisibleRowIndex);
++            edit.apply_to_line(screen.line_mut(phys), col_range.clone(), seqno);
++        }
++    }
++}
+diff --git a/term/src/terminalstate/mod.rs b/term/src/terminalstate/mod.rs
+index 6fc0e7f..10f6bba 100644
+--- a/term/src/terminalstate/mod.rs
++++ b/term/src/terminalstate/mod.rs
+@@ -26,6 +26,7 @@ use wezterm_escape_parser::csi::{
+ use wezterm_escape_parser::{OneBased, OperatingSystemCommand, CSI};
+ use wezterm_surface::{CursorShape, CursorVisibility, SequenceNo};
+ 
++mod border;
+ mod image;
+ mod iterm;
+ mod keyboard;
+diff --git a/term/src/terminalstate/performer.rs b/term/src/terminalstate/performer.rs
+index 25cdec6..fa75c40 100644
+--- a/term/src/terminalstate/performer.rs
++++ b/term/src/terminalstate/performer.rs
+@@ -344,6 +344,11 @@ impl<'a> Performer<'a> {
+                             }
+                         }
+                     }
++                    (b'b', &[b'+']) if s.params == [1] => {
++                        // Cell border protocol, version 1
++                        self.flush_print();
++                        self.cell_border(&s.data);
++                    }
+                     _ => {
+                         if self.config.log_unknown_escape_sequences() {
+                             log::warn!("unhandled {:?}", s);
+diff --git a/term/src/test/border.rs b/term/src/test/border.rs
+new file mode 100644
+index 0000000..7d7ed87
+--- /dev/null
++++ b/term/src/test/border.rs
+@@ -0,0 +1,290 @@
++//! Tests for the cell border protocol
++use super::*;
++use k9::assert_equal as assert_eq;
++use std::io::Write;
++use std::time::{Duration, Instant};
++use wezterm_cell::border::{self, BorderColor, BorderStyle};
++
++/// `DCS 1 + b cell-border ; ... ST`
++fn border(term: &mut TestTerm, fields: &str) {
++    term.print(format!("\x1bP1+bcell-border;{fields}\x1b\\"));
++}
++
++/// The mask of the segments present on the cell at visible position x, y
++fn mask(term: &TestTerm, x: usize, y: usize) -> u16 {
++    let lines = term.screen().visible_lines();
++    lines[y]
++        .get_cell(x)
++        .and_then(|cell| cell.attrs().border().map(|b| b.mask()))
++        .unwrap_or(0)
++}
++
++fn row_masks(term: &TestTerm, y: usize, cols: usize) -> Vec<u16> {
++    (0..cols).map(|x| mask(term, x, y)).collect()
++}
++
++#[test]
++fn pen_applies_to_printed_cells() {
++    let mut term = TestTerm::new(3, 6, 0);
++    border(&mut term, "pen;255;16;ff0000;0;0");
++    term.print("ab");
++    border(&mut term, "pen-clear;3");
++    term.print("c");
++    // SGR 0 clears the pen
++    term.print("\x1b[md");
++    assert_eq!(
++        row_masks(&term, 0, 6),
++        vec![
++            border::OUTLINE,
++            border::OUTLINE,
++            border::OUTLINE & !border::TOP,
++            0,
++            0,
++            0
++        ]
++    );
++
++    let lines = term.screen().visible_lines();
++    let cell = lines[0].get_cell(0).unwrap();
++    let stroke = cell
++        .attrs()
++        .border()
++        .unwrap()
++        .segment(border::seg::TOP_LEFT)
++        .unwrap();
++    assert_eq!(stroke.width, 16);
++    assert_eq!(stroke.color, BorderColor::Rgb(0xff, 0, 0));
++    assert_eq!(stroke.centered, false);
++    assert_eq!(stroke.above_text, false);
++    assert_eq!(stroke.style, BorderStyle::Solid);
++    assert_visible_contents(&term, file!(), line!(), &["abcd", "", ""]);
++}
++
++#[test]
++fn printing_replaces_borders() {
++    let mut term = TestTerm::new(2, 4, 0);
++    border(&mut term, "set;3;16;p4;1;0;1;4");
++    assert_eq!(row_masks(&term, 0, 4), vec![3, 3, 3, 3]);
++    // The pen is empty, so written cells lose their borders
++    term.print("x");
++    assert_eq!(row_masks(&term, 0, 4), vec![0, 3, 3, 3]);
++}
++
++#[test]
++fn erase_takes_the_pen() {
++    let mut term = TestTerm::new(3, 4, 0);
++    border(&mut term, "pen;48;16;fg;1;0;style=dashed;priority=2");
++    term.erase_in_line(EraseInLine::EraseToEndOfLine);
++    assert_eq!(row_masks(&term, 0, 4), vec![48, 48, 48, 48]);
++    assert_eq!(row_masks(&term, 1, 4), vec![0, 0, 0, 0]);
++
++    term.erase_in_display(EraseInDisplay::EraseDisplay);
++    for y in 0..3 {
++        assert_eq!(row_masks(&term, y, 4), vec![48, 48, 48, 48]);
++    }
++
++    term.print("\x1b[m");
++    term.erase_in_display(EraseInDisplay::EraseDisplay);
++    for y in 0..3 {
++        assert_eq!(row_masks(&term, y, 4), vec![0, 0, 0, 0]);
++    }
++}
++
++#[test]
++fn rectangles() {
++    let mut term = TestTerm::new(4, 6, 0);
++    term.print("hello");
++    term.cup(2, 1);
++    border(&mut term, "set;3;16;p4;1;0;2;3");
++    assert_eq!(row_masks(&term, 0, 6), vec![0; 6]);
++    assert_eq!(row_masks(&term, 1, 6), vec![0, 0, 3, 3, 3, 0]);
++    assert_eq!(row_masks(&term, 2, 6), vec![0, 0, 3, 3, 3, 0]);
++    assert_eq!(row_masks(&term, 3, 6), vec![0; 6]);
++    let cursor = term.cursor_pos();
++    assert_eq!((cursor.x, cursor.y), (2, 1));
++
++    // Unselected segments are unchanged
++    border(&mut term, "set;192;32;00ff00;0;1;1;1");
++    assert_eq!(row_masks(&term, 1, 6), vec![0, 0, 195, 3, 3, 0]);
++
++    border(&mut term, "clear;1;1;2");
++    assert_eq!(row_masks(&term, 1, 6), vec![0, 0, 194, 2, 3, 0]);
++    assert_eq!(row_masks(&term, 2, 6), vec![0, 0, 3, 3, 3, 0]);
++
++    // The pen is unchanged by rectangle commands
++    term.cup(0, 3);
++    term.print("x");
++    assert_eq!(row_masks(&term, 3, 6), vec![0; 6]);
++
++    // Over existing text, and clipped to the screen
++    term.cup(3, 0);
++    border(&mut term, "set;4095;1;fg;0;0;65535;65535");
++    assert_eq!(row_masks(&term, 0, 6), vec![0, 0, 0, 4095, 4095, 4095]);
++    assert_eq!(row_masks(&term, 3, 6), vec![0, 0, 0, 4095, 4095, 4095]);
++    // A blank cell with borders counts as content, so the lines keep
++    // their bordered trailing blanks
++    let text: Vec<String> = term
++        .screen()
++        .visible_lines()
++        .iter()
++        .map(|line| line.as_str().to_string())
++        .collect();
++    assert_eq!(text, vec!["hello ", "      ", "      ", "x     "]);
++
++    term.cup(0, 0);
++    border(&mut term, "clear;4095;65535;65535");
++    for y in 0..4 {
++        assert_eq!(row_masks(&term, y, 6), vec![0; 6]);
++    }
++}
++
++#[test]
++fn borders_scroll_with_their_lines() {
++    let mut term = TestTerm::new(2, 4, 10);
++    border(&mut term, "pen;3;16;fg;0;0");
++    term.print("ab");
++    term.print("\x1b[m\r\n\r\n");
++    let lines = term.screen().all_lines();
++    assert_eq!(lines.len(), 3);
++    let masks: Vec<u16> = (0..2)
++        .map(|x| {
++            lines[0]
++                .get_cell(x)
++                .and_then(|c| c.attrs().border().map(|b| b.mask()))
++                .unwrap_or(0)
++        })
++        .collect();
++    assert_eq!(masks, vec![3, 3]);
++    assert_eq!(row_masks(&term, 0, 4), vec![0; 4]);
++    assert_eq!(row_masks(&term, 1, 4), vec![0; 4]);
++}
++
++#[test]
++fn new_lines_take_the_pen() {
++    let mut term = TestTerm::new(2, 3, 10);
++    border(&mut term, "pen;48;16;fg;0;0");
++    term.print("\r\n\r\n");
++    // The line that scrolled in at the bottom is blank and takes the pen
++    assert_eq!(row_masks(&term, 1, 3), vec![48, 48, 48]);
++}
++
++#[test]
++fn wide_characters() {
++    let mut term = TestTerm::new(2, 6, 0);
++    border(&mut term, "pen;255;16;fg;1;0");
++    term.print("\u{65e5}a");
++    let lines = term.screen().visible_lines();
++    let cell = lines[0].get_cell(0).unwrap();
++    assert_eq!(cell.width(), 2);
++    assert_eq!(cell.attrs().border().unwrap().mask(), 255);
++    assert_eq!(mask(&term, 2, 0), 255);
++}
++
++#[test]
++fn save_and_restore_cursor() {
++    let mut term = TestTerm::new(2, 6, 0);
++    border(&mut term, "pen;3;16;fg;0;0");
++    term.print("\x1b7\x1b[ma\x1b8b");
++    // `a` was printed with the cleared pen at 0,0; then DECRC restored
++    // the position and the pen, and `b` overwrote it
++    assert_eq!(row_masks(&term, 0, 2), vec![3, 0]);
++    assert_visible_contents(&term, file!(), line!(), &["b", ""]);
++
++    // DECSTR clears the pen but not the borders on cells
++    term.soft_reset();
++    term.print("\rc");
++    term.cup(3, 0);
++    border(&mut term, "set;3;16;fg;0;0;1;1");
++    term.soft_reset();
++    assert_eq!(row_masks(&term, 0, 4), vec![0, 0, 0, 3]);
++}
++
++#[test]
++fn malformed_commands_are_ignored() {
++    let mut term = TestTerm::new(2, 4, 0);
++    border(&mut term, "pen;0;16;fg;0;0");
++    border(&mut term, "pen;3;99;fg;0;0");
++    border(&mut term, "pen;3;16;fg;0;0;bogus");
++    border(&mut term, "pen-round;15");
++    // wrong protocol version
++    term.print("\x1bP2+bcell-border;pen;3;16;fg;0;0\x1b\\");
++    // wrong namespace
++    term.print("\x1bP1+bcell-borders;pen;3;16;fg;0;0\x1b\\");
++    term.print("ab");
++    assert_eq!(row_masks(&term, 0, 4), vec![0; 4]);
++    assert_visible_contents(&term, file!(), line!(), &["ab", ""]);
++}
++
++#[test]
++fn full_reset_clears_borders() {
++    let mut term = TestTerm::new(2, 4, 0);
++    border(&mut term, "pen;3;16;fg;0;0");
++    term.print("ab");
++    term.print("\x1bc");
++    term.print("cd");
++    assert_eq!(row_masks(&term, 0, 4), vec![0; 4]);
++}
++
++#[derive(Clone, Default)]
++struct SharedWriter(Arc<Mutex<Vec<u8>>>);
++
++impl Write for SharedWriter {
++    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
++        self.0.lock().unwrap().extend_from_slice(buf);
++        Ok(buf.len())
++    }
++    fn flush(&mut self) -> std::io::Result<()> {
++        Ok(())
++    }
++}
++
++#[test]
++fn capability_query_is_answered_before_da1() {
++    let writer = SharedWriter::default();
++    let mut term = Terminal::new(
++        TerminalSize {
++            rows: 2,
++            cols: 4,
++            pixel_width: 32,
++            pixel_height: 32,
++            dpi: 0,
++        },
++        Arc::new(TestTermConfig { scrollback: 0 }),
++        "WezTerm",
++        "O_o",
++        Box::new(writer.clone()),
++    );
++    term.advance_bytes("\x1bP1+bcell-border;q\x1b\\\x1b[c");
++
++    let expect = format!("\x1bP1+bcell-border;ok;1;{}\x1b\\\x1b[?", border::FEATURES);
++    let deadline = Instant::now() + Duration::from_secs(5);
++    loop {
++        let reply = String::from_utf8_lossy(&writer.0.lock().unwrap()).to_string();
++        if reply.starts_with(&expect) && reply.ends_with('c') {
++            break;
++        }
++        if Instant::now() > deadline {
++            panic!("unexpected reply {reply:?}; wanted it to start with {expect:?}");
++        }
++        std::thread::sleep(Duration::from_millis(10));
++    }
++    assert!(border::FEATURES.starts_with("pen,rect,half,center,palette"));
++}
++
++#[test]
++fn over_long_commands_are_ignored() {
++    let mut term = TestTerm::new(2, 4, 0);
++    let mut fields = "pen;3;16;fg;0;0".to_string();
++    while fields.len() < 300 {
++        fields.push_str(";style=solid");
++    }
++    border(&mut term, &fields);
++    // far beyond what the parser retains
++    border(&mut term, &"x".repeat(100_000));
++    term.print("ab");
++    assert_eq!(row_masks(&term, 0, 4), vec![0; 4]);
++    // and the parser is still in a good state afterwards
++    border(&mut term, "pen;3;16;fg;0;0");
++    term.print("c");
++    assert_eq!(row_masks(&term, 0, 4), vec![0, 0, 3, 0]);
++}
+diff --git a/term/src/test/mod.rs b/term/src/test/mod.rs
+index 592d5aa..3f7c582 100644
+--- a/term/src/test/mod.rs
++++ b/term/src/test/mod.rs
+@@ -4,6 +4,7 @@
+ use super::*;
+ mod c0;
+ use bitflags::bitflags;
++mod border;
+ mod c1;
+ mod csi;
+ mod image;
+diff --git a/wezterm-cell/src/border.rs b/wezterm-cell/src/border.rs
+new file mode 100644
+index 0000000..d0d5f13
+--- /dev/null
++++ b/wezterm-cell/src/border.rs
+@@ -0,0 +1,530 @@
++//! Cell borders: thin, independently styled lines drawn on the edges and
++//! centrelines of cells, without consuming character positions.
++//!
++//! This models the draft "cell border protocol" (version 1):
++//! <https://github.com/joshka/ghostty/blob/joshka/cell-borders/specs/cell-border-protocol.md>
++//!
++//! A border set is a cell attribute, like a background colour: it lives in
++//! the pen, is copied to the cells that the terminal writes or blanks, and
++//! moves, scrolls and reflows with those cells.
++
++use core::hash::{Hash, Hasher};
++#[cfg(feature = "use_serde")]
++use serde::{Deserialize, Serialize};
++
++/// The longest payload that will be considered; longer ones are ignored.
++pub const MAX_PAYLOAD_LEN: usize = 256;
++/// The namespace that prefixes every payload.
++pub const NAMESPACE: &str = "cell-border";
++/// The features reported in reply to the capability query.
++/// Rounded joints (`round`, `outside`, `radius`) are not implemented.
++pub const FEATURES: &str = "pen,rect,half,center,palette,style,priority";
++
++pub const SEGMENT_COUNT: usize = 12;
++
++pub const TOP_LEFT: u16 = 1 << 0;
++pub const TOP_RIGHT: u16 = 1 << 1;
++pub const RIGHT_TOP: u16 = 1 << 2;
++pub const RIGHT_BOTTOM: u16 = 1 << 3;
++pub const BOTTOM_LEFT: u16 = 1 << 4;
++pub const BOTTOM_RIGHT: u16 = 1 << 5;
++pub const LEFT_TOP: u16 = 1 << 6;
++pub const LEFT_BOTTOM: u16 = 1 << 7;
++pub const H_LEFT: u16 = 1 << 8;
++pub const H_RIGHT: u16 = 1 << 9;
++pub const V_TOP: u16 = 1 << 10;
++pub const V_BOTTOM: u16 = 1 << 11;
++
++pub const TOP: u16 = TOP_LEFT | TOP_RIGHT;
++pub const RIGHT: u16 = RIGHT_TOP | RIGHT_BOTTOM;
++pub const BOTTOM: u16 = BOTTOM_LEFT | BOTTOM_RIGHT;
++pub const LEFT: u16 = LEFT_TOP | LEFT_BOTTOM;
++pub const OUTLINE: u16 = TOP | RIGHT | BOTTOM | LEFT;
++pub const ALL: u16 = 4095;
++
++/// Index (bit number) of each segment, for use with `BorderSet::segment`.
++pub mod seg {
++    pub const TOP_LEFT: usize = 0;
++    pub const TOP_RIGHT: usize = 1;
++    pub const RIGHT_TOP: usize = 2;
++    pub const RIGHT_BOTTOM: usize = 3;
++    pub const BOTTOM_LEFT: usize = 4;
++    pub const BOTTOM_RIGHT: usize = 5;
++    pub const LEFT_TOP: usize = 6;
++    pub const LEFT_BOTTOM: usize = 7;
++    pub const H_LEFT: usize = 8;
++    pub const H_RIGHT: usize = 9;
++    pub const V_TOP: usize = 10;
++    pub const V_BOTTOM: usize = 11;
++}
++
++#[cfg_attr(feature = "use_serde", derive(Serialize, Deserialize))]
++#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
++pub enum BorderColor {
++    /// Opaque RGB
++    Rgb(u8, u8, u8),
++    /// A palette index, resolved when drawing
++    Palette(u8),
++    /// The default foreground colour, resolved when drawing
++    Foreground,
++}
++
++#[cfg_attr(feature = "use_serde", derive(Serialize, Deserialize))]
++#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
++pub enum BorderStyle {
++    #[default]
++    Solid,
++    Double,
++    Dashed,
++    Dotted,
++}
++
++/// The style of one segment
++#[cfg_attr(feature = "use_serde", derive(Serialize, Deserialize))]
++#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
++pub struct BorderStroke {
++    /// Total thickness in 1/256 of the cell width; 1..=64
++    pub width: u8,
++    pub color: BorderColor,
++    /// false: the stroke lies inside its cell, flush with the edge.
++    /// true: the stroke is centred on the cell edge.
++    pub centered: bool,
++    /// false: below text.  true: above text.
++    pub above_text: bool,
++    pub style: BorderStyle,
++    /// Decides which of two centred strokes on a shared edge is drawn; 0..=15
++    pub priority: u8,
++}
++
++/// The twelve segments of a cell.  A segment either has a stroke or is absent.
++#[cfg_attr(feature = "use_serde", derive(Serialize, Deserialize))]
++#[derive(Debug, Clone, PartialEq, Eq, Default)]
++pub struct BorderSet {
++    segments: [Option<BorderStroke>; SEGMENT_COUNT],
++}
++
++impl Hash for BorderSet {
++    fn hash<H: Hasher>(&self, hasher: &mut H) {
++        self.segments.hash(hasher);
++    }
++}
++
++impl BorderSet {
++    pub fn is_empty(&self) -> bool {
++        self.segments.iter().all(|s| s.is_none())
++    }
++
++    /// Returns the stroke of the segment with the given bit number
++    pub fn segment(&self, bit: usize) -> Option<&BorderStroke> {
++        self.segments.get(bit).and_then(|s| s.as_ref())
++    }
++
++    /// The mask of the segments that are present
++    pub fn mask(&self) -> u16 {
++        let mut mask = 0;
++        for (bit, s) in self.segments.iter().enumerate() {
++            if s.is_some() {
++                mask |= 1 << bit;
++            }
++        }
++        mask
++    }
++
++    /// Set the selected segments to `stroke`
++    pub fn set(&mut self, mask: u16, stroke: BorderStroke) {
++        for (bit, s) in self.segments.iter_mut().enumerate() {
++            if mask & (1 << bit) != 0 {
++                s.replace(stroke);
++            }
++        }
++    }
++
++    /// Remove the selected segments
++    pub fn clear(&mut self, mask: u16) {
++        for (bit, s) in self.segments.iter_mut().enumerate() {
++            if mask & (1 << bit) != 0 {
++                s.take();
++            }
++        }
++    }
++
++    /// Returns a copy with the selected segments removed
++    pub fn without(&self, mask: u16) -> Self {
++        let mut res = self.clone();
++        res.clear(mask);
++        res
++    }
++}
++
++/// A parsed command
++#[derive(Debug, Clone, Copy, PartialEq, Eq)]
++pub enum BorderCommand {
++    /// Capability query
++    Query,
++    /// Set the selected pen segments
++    Pen { mask: u16, stroke: BorderStroke },
++    /// Remove the selected pen segments
++    PenClear { mask: u16 },
++    /// Set the selected segments on every cell in a rectangle whose
++    /// top left is the cursor position
++    Set {
++        mask: u16,
++        stroke: BorderStroke,
++        rows: u16,
++        cols: u16,
++    },
++    /// Remove the selected segments from every cell in a rectangle
++    Clear { mask: u16, rows: u16, cols: u16 },
++}
++
++/// Decimal, no sign, leading zeros allowed
++fn decimal(field: &[u8], min: u32, max: u32) -> Option<u32> {
++    if field.is_empty() {
++        return None;
++    }
++    let mut value: u32 = 0;
++    for &b in field {
++        if !b.is_ascii_digit() {
++            return None;
++        }
++        value = value.checked_mul(10)?.checked_add((b - b'0') as u32)?;
++    }
++    if value < min || value > max {
++        return None;
++    }
++    Some(value)
++}
++
++fn hex_digit(b: u8) -> Option<u8> {
++    match b {
++        b'0'..=b'9' => Some(b - b'0'),
++        b'a'..=b'f' => Some(b - b'a' + 10),
++        b'A'..=b'F' => Some(b - b'A' + 10),
++        _ => None,
++    }
++}
++
++fn color(field: &[u8]) -> Option<BorderColor> {
++    if field == b"fg" {
++        return Some(BorderColor::Foreground);
++    }
++    if let Some(index) = field.strip_prefix(b"p") {
++        return Some(BorderColor::Palette(decimal(index, 0, 255)? as u8));
++    }
++    if field.len() != 6 {
++        return None;
++    }
++    let mut rgb = [0u8; 3];
++    for (i, pair) in field.chunks(2).enumerate() {
++        rgb[i] = hex_digit(pair[0])? << 4 | hex_digit(pair[1])?;
++    }
++    Some(BorderColor::Rgb(rgb[0], rgb[1], rgb[2]))
++}
++
++/// Applies the `KEY=VALUE` extension fields to the stroke.
++/// A field that doesn't match the syntax makes the command malformed.
++/// Unknown keys, and known keys with unknown values, are ignored.
++fn extensions<'a>(
++    fields: impl Iterator<Item = &'a [u8]>,
++    mut stroke: Option<&mut BorderStroke>,
++) -> Option<()> {
++    for field in fields {
++        let eq = field.iter().position(|&b| b == b'=')?;
++        let (key, value) = (&field[..eq], &field[eq + 1..]);
++        if key.is_empty()
++            || value.is_empty()
++            || !key.iter().all(|&b| b.is_ascii_lowercase() || b == b'-')
++            || !value
++                .iter()
++                .all(|&b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
++        {
++            return None;
++        }
++        let Some(stroke) = stroke.as_deref_mut() else {
++            continue;
++        };
++        match key {
++            b"style" => match value {
++                b"solid" => stroke.style = BorderStyle::Solid,
++                b"double" => stroke.style = BorderStyle::Double,
++                b"dashed" => stroke.style = BorderStyle::Dashed,
++                b"dotted" => stroke.style = BorderStyle::Dotted,
++                _ => {}
++            },
++            b"priority" => {
++                if let Some(priority) = decimal(value, 0, 15) {
++                    stroke.priority = priority as u8;
++                }
++            }
++            _ => {}
++        }
++    }
++    Some(())
++}
++
++fn stroke<'a>(fields: &mut impl Iterator<Item = &'a [u8]>) -> Option<BorderStroke> {
++    let width = decimal(fields.next()?, 1, 64)? as u8;
++    let color = color(fields.next()?)?;
++    let centered = decimal(fields.next()?, 0, 1)? == 1;
++    let above_text = decimal(fields.next()?, 0, 1)? == 1;
++    Some(BorderStroke {
++        width,
++        color,
++        centered,
++        above_text,
++        style: BorderStyle::Solid,
++        priority: 0,
++    })
++}
++
++impl BorderCommand {
++    /// Parse the payload of a `DCS 1 + b` string: everything between the
++    /// final byte and the string terminator.
++    /// Returns None for anything malformed or unsupported; such commands
++    /// are ignored entirely.
++    pub fn parse(payload: &[u8]) -> Option<Self> {
++        if payload.len() > MAX_PAYLOAD_LEN {
++            return None;
++        }
++        let mut fields = payload.split(|&b| b == b';');
++        if fields.next()? != NAMESPACE.as_bytes() {
++            return None;
++        }
++        match fields.next()? {
++            b"q" => match fields.next() {
++                None => Some(Self::Query),
++                Some(_) => None,
++            },
++            b"pen" => {
++                let mask = decimal(fields.next()?, 1, ALL as u32)? as u16;
++                let mut stroke = stroke(&mut fields)?;
++                extensions(fields, Some(&mut stroke))?;
++                Some(Self::Pen { mask, stroke })
++            }
++            b"pen-clear" => {
++                let mask = decimal(fields.next()?, 1, ALL as u32)? as u16;
++                match fields.next() {
++                    None => Some(Self::PenClear { mask }),
++                    Some(_) => None,
++                }
++            }
++            b"set" => {
++                let mask = decimal(fields.next()?, 1, ALL as u32)? as u16;
++                let mut stroke = stroke(&mut fields)?;
++                let rows = decimal(fields.next()?, 1, 65535)? as u16;
++                let cols = decimal(fields.next()?, 1, 65535)? as u16;
++                extensions(fields, Some(&mut stroke))?;
++                Some(Self::Set {
++                    mask,
++                    stroke,
++                    rows,
++                    cols,
++                })
++            }
++            b"clear" => {
++                let mask = decimal(fields.next()?, 1, ALL as u32)? as u16;
++                let rows = decimal(fields.next()?, 1, 65535)? as u16;
++                let cols = decimal(fields.next()?, 1, 65535)? as u16;
++                match fields.next() {
++                    None => Some(Self::Clear { mask, rows, cols }),
++                    Some(_) => None,
++                }
++            }
++            // The joint operations (pen-round, pen-square, round, square)
++            // belong to the `round` feature, which is not reported.
++            _ => None,
++        }
++    }
++}
++
++#[cfg(test)]
++mod test {
++    use super::*;
++
++    const SOLID: BorderStroke = BorderStroke {
++        width: 16,
++        color: BorderColor::Rgb(0xff, 0x80, 0x00),
++        centered: false,
++        above_text: false,
++        style: BorderStyle::Solid,
++        priority: 0,
++    };
++
++    #[test]
++    fn query() {
++        assert_eq!(
++            BorderCommand::parse(b"cell-border;q"),
++            Some(BorderCommand::Query)
++        );
++        assert_eq!(BorderCommand::parse(b"cell-border;q;1"), None);
++        assert_eq!(BorderCommand::parse(b"cell-borders;q"), None);
++        assert_eq!(BorderCommand::parse(b"q"), None);
++        assert_eq!(BorderCommand::parse(b""), None);
++    }
++
++    #[test]
++    fn pen() {
++        assert_eq!(
++            BorderCommand::parse(b"cell-border;pen;255;16;FF8000;0;0"),
++            Some(BorderCommand::Pen {
++                mask: OUTLINE,
++                stroke: SOLID
++            })
++        );
++        assert_eq!(
++            BorderCommand::parse(b"cell-border;pen;0003;16;p12;1;1;style=double;priority=3"),
++            Some(BorderCommand::Pen {
++                mask: TOP,
++                stroke: BorderStroke {
++                    color: BorderColor::Palette(12),
++                    centered: true,
++                    above_text: true,
++                    style: BorderStyle::Double,
++                    priority: 3,
++                    ..SOLID
++                }
++            })
++        );
++        assert_eq!(
++            BorderCommand::parse(b"cell-border;pen;4095;64;fg;1;0"),
++            Some(BorderCommand::Pen {
++                mask: ALL,
++                stroke: BorderStroke {
++                    width: 64,
++                    color: BorderColor::Foreground,
++                    centered: true,
++                    ..SOLID
++                }
++            })
++        );
++        assert_eq!(
++            BorderCommand::parse(b"cell-border;pen-clear;192"),
++            Some(BorderCommand::PenClear { mask: LEFT })
++        );
++    }
++
++    #[test]
++    fn rectangles() {
++        assert_eq!(
++            BorderCommand::parse(b"cell-border;set;3;16;ff8000;0;0;1;20"),
++            Some(BorderCommand::Set {
++                mask: TOP,
++                stroke: SOLID,
++                rows: 1,
++                cols: 20
++            })
++        );
++        assert_eq!(
++            BorderCommand::parse(b"cell-border;set;3;16;ff8000;0;0;1;20;style=dotted"),
++            Some(BorderCommand::Set {
++                mask: TOP,
++                stroke: BorderStroke {
++                    style: BorderStyle::Dotted,
++                    ..SOLID
++                },
++                rows: 1,
++                cols: 20
++            })
++        );
++        assert_eq!(
++            BorderCommand::parse(b"cell-border;clear;4095;65535;65535"),
++            Some(BorderCommand::Clear {
++                mask: ALL,
++                rows: 65535,
++                cols: 65535
++            })
++        );
++    }
++
++    #[test]
++    fn extension_fields() {
++        // Unknown keys and unknown values are ignored
++        assert_eq!(
++            BorderCommand::parse(
++                b"cell-border;pen;255;16;ff8000;0;0;future=thing;style=wavy;priority=99"
++            ),
++            Some(BorderCommand::Pen {
++                mask: OUTLINE,
++                stroke: SOLID
++            })
++        );
++        // The last one wins
++        assert_eq!(
++            BorderCommand::parse(b"cell-border;pen;255;16;ff8000;0;0;style=double;style=dashed"),
++            Some(BorderCommand::Pen {
++                mask: OUTLINE,
++                stroke: BorderStroke {
++                    style: BorderStyle::Dashed,
++                    ..SOLID
++                }
++            })
++        );
++        // Bad syntax makes the whole command malformed
++        for bad in [
++            &b"cell-border;pen;255;16;ff8000;0;0;style"[..],
++            b"cell-border;pen;255;16;ff8000;0;0;style=",
++            b"cell-border;pen;255;16;ff8000;0;0;=solid",
++            b"cell-border;pen;255;16;ff8000;0;0;Style=solid",
++            b"cell-border;pen;255;16;ff8000;0;0;style=SOLID",
++            b"cell-border;pen;255;16;ff8000;0;0;",
++        ] {
++            assert_eq!(BorderCommand::parse(bad), None, "{:?}", bad);
++        }
++    }
++
++    #[test]
++    fn malformed() {
++        for bad in [
++            &b"cell-border"[..],
++            b"cell-border;",
++            b"cell-border;nope;1",
++            b"cell-border;pen",
++            b"cell-border;pen;0;16;ff8000;0;0",
++            b"cell-border;pen;4096;16;ff8000;0;0",
++            b"cell-border;pen;+1;16;ff8000;0;0",
++            b"cell-border;pen;1;0;ff8000;0;0",
++            b"cell-border;pen;1;65;ff8000;0;0",
++            b"cell-border;pen;1;16;ff800;0;0",
++            b"cell-border;pen;1;16;gg8000;0;0",
++            b"cell-border;pen;1;16;p256;0;0",
++            b"cell-border;pen;1;16;p;0;0",
++            b"cell-border;pen;1;16;ff8000;2;0",
++            b"cell-border;pen;1;16;ff8000;0;2",
++            b"cell-border;pen;1;16;ff8000;0",
++            b"cell-border;pen; 1;16;ff8000;0;0",
++            b"cell-border;pen-clear;1;2",
++            b"cell-border;set;3;16;ff8000;0;0;0;20",
++            b"cell-border;set;3;16;ff8000;0;0;1;65536",
++            b"cell-border;set;3;16;ff8000;0;0;1",
++            b"cell-border;clear;3;1",
++            b"cell-border;clear;3;1;2;3",
++            // not implemented: the `round` feature
++            b"cell-border;pen-round;15",
++            b"cell-border;round;15;1;1",
++        ] {
++            assert_eq!(BorderCommand::parse(bad), None, "{:?}", bad);
++        }
++
++        let mut long = b"cell-border;pen;255;16;ff8000;0;0".to_vec();
++        while long.len() <= MAX_PAYLOAD_LEN {
++            long.extend_from_slice(b";style=solid");
++        }
++        assert_eq!(BorderCommand::parse(&long), None);
++    }
++
++    #[test]
++    fn border_set() {
++        let mut set = BorderSet::default();
++        assert!(set.is_empty());
++        set.set(TOP, SOLID);
++        assert_eq!(set.mask(), TOP);
++        let other = BorderStroke { width: 32, ..SOLID };
++        set.set(TOP_LEFT, other);
++        assert_eq!(set.segment(seg::TOP_LEFT), Some(&other));
++        assert_eq!(set.segment(seg::TOP_RIGHT), Some(&SOLID));
++        assert_eq!(set.segment(seg::V_TOP), None);
++        assert_eq!(set.without(TOP_LEFT).mask(), TOP_RIGHT);
++        set.clear(ALL);
++        assert!(set.is_empty());
++    }
++}
+diff --git a/wezterm-cell/src/lib.rs b/wezterm-cell/src/lib.rs
+index 2c293ab..65a53aa 100644
+--- a/wezterm-cell/src/lib.rs
++++ b/wezterm-cell/src/lib.rs
+@@ -2,6 +2,7 @@
+ 
+ #![cfg_attr(not(feature = "std"), no_std)]
+ 
++use crate::border::BorderSet;
+ use crate::color::{ColorAttribute, PaletteIndex};
+ #[cfg(feature = "use_image")]
+ use crate::image::ImageCell;
+@@ -22,6 +23,7 @@ use crate::alloc::string::ToString;
+ use alloc::boxed::Box;
+ use alloc::vec::Vec;
+ 
++pub mod border;
+ pub mod color;
+ #[cfg(feature = "use_image")]
+ pub mod image;
+@@ -101,6 +103,8 @@ struct FatAttributes {
+     underline_color: ColorAttribute,
+     foreground: ColorAttribute,
+     background: ColorAttribute,
++    /// The cell borders, if any
++    border: Option<Arc<BorderSet>>,
+ }
+ 
+ impl FatAttributes {
+@@ -116,6 +120,7 @@ impl FatAttributes {
+         self.underline_color.hash(hasher);
+         self.foreground.hash(hasher);
+         self.background.hash(hasher);
++        self.border.hash(hasher);
+     }
+ }
+ 
+@@ -327,6 +332,7 @@ impl CellAttributes {
+                 underline_color: ColorAttribute::Default,
+                 foreground: ColorAttribute::Default,
+                 background: ColorAttribute::Default,
++                border: None,
+             }));
+         }
+     }
+@@ -343,6 +349,7 @@ impl CellAttributes {
+                     }
+                 }
+                 fat.hyperlink.is_none()
++                    && fat.border.is_none()
+                     && fat.underline_color == ColorAttribute::Default
+                     && fat.foreground == ColorAttribute::Default
+                     && fat.background == ColorAttribute::Default
+@@ -353,6 +360,24 @@ impl CellAttributes {
+         }
+     }
+ 
++    /// Assign the cell borders.  An empty border set is the same as None.
++    pub fn set_border(&mut self, border: Option<Arc<BorderSet>>) -> &mut Self {
++        let border = border.filter(|b| !b.is_empty());
++        if border.is_none() && self.fat.is_none() {
++            self
++        } else {
++            self.allocate_fat_attributes();
++            self.fat.as_mut().unwrap().border = border;
++            self.deallocate_fat_attributes_if_none();
++            self
++        }
++    }
++
++    /// Returns the cell borders, if any.  Never returns an empty set.
++    pub fn border(&self) -> Option<&Arc<BorderSet>> {
++        self.fat.as_ref().and_then(|fat| fat.border.as_ref())
++    }
++
+     pub fn set_hyperlink(&mut self, link: Option<Arc<Hyperlink>>) -> &mut Self {
+         if link.is_none() && self.fat.is_none() {
+             self
+@@ -448,6 +473,9 @@ impl CellAttributes {
+         // easier time in get_semantic_zones.
+         res.set_semantic_type(SemanticType::default());
+         res.set_underline_color(self.underline_color());
++        // Cells that the terminal blanks take the border pen, the same
++        // way that they take the background colour
++        res.set_border(self.border().cloned());
+ 
+         // Turn off underline because it can have surprising results
+         // if underline is on, then we get CRLF and then SGR reset:
+diff --git a/wezterm-escape-parser/src/parser/mod.rs b/wezterm-escape-parser/src/parser/mod.rs
+index b3d6e42..1a61be5 100644
+--- a/wezterm-escape-parser/src/parser/mod.rs
++++ b/wezterm-escape-parser/src/parser/mod.rs
+@@ -201,10 +201,16 @@ struct Performer<'a, F: FnMut(Action) + 'a> {
+     state: &'a mut ParseState,
+ }
+ 
++/// The most data that is kept for a `ShortDeviceControl`
++const MAX_SHORT_DCS_LEN: usize = 4096;
++
+ fn is_short_dcs(intermediates: &[u8], byte: u8) -> bool {
+     if intermediates == &[b'$'] && byte == b'q' {
+         // DECRQSS
+         true
++    } else if intermediates == &[b'+'] && byte == b'b' {
++        // Cell border protocol
++        true
+     } else {
+         false
+     }
+@@ -274,7 +280,12 @@ impl<'a, F: FnMut(Action)> VTActor for Performer<'a, F> {
+ 
+     fn dcs_put(&mut self, data: u8) {
+         if let Some(dcs) = self.state.dcs.as_mut() {
+-            dcs.data.push(data);
++            // These are short by definition; don't let one grow without
++            // bound.  An over-long one is still dispatched, truncated,
++            // and its handler rejects it.
++            if dcs.data.len() < MAX_SHORT_DCS_LEN {
++                dcs.data.push(data);
++            }
+         } else if let Some(sixel) = self.state.sixel.as_mut() {
+             sixel.push(data);
+         } else if let Some(tcap) = self.state.get_tcap.as_mut() {
+diff --git a/wezterm-gui/src/termwindow/render/cell_border.rs b/wezterm-gui/src/termwindow/render/cell_border.rs
+new file mode 100644
+index 0000000..237dfe4
+--- /dev/null
++++ b/wezterm-gui/src/termwindow/render/cell_border.rs
+@@ -0,0 +1,926 @@
++//! Rendering of cell borders; see `termwiz::cell::border`.
++//!
++//! Borders are laid out into pixel aligned rectangles by `BorderGrid::layout`
++//! and then painted as solid quads by `paint_cell_borders`, after the lines
++//! of the pane have been painted: strokes on shared edges, and the joins
++//! between strokes, depend on the neighbouring cells, so this is done for
++//! the whole viewport rather than per line.
++use crate::quad::{QuadTrait, TripleLayerQuadAllocator};
++use config::HsbTransform;
++use std::sync::Arc;
++use termwiz::cell::border::{self, seg, BorderColor, BorderSet, BorderStroke, BorderStyle};
++use wezterm_term::color::ColorPalette;
++use wezterm_term::Line;
++use window::color::LinearRgba;
++
++/// The borders of the cells of one line.  The row may be shorter than
++/// the line; the cells beyond its end have no borders.
++pub type BorderRow = Vec<Option<Arc<BorderSet>>>;
++
++/// The borders of the cells in the viewport of a pane.
++#[derive(Default)]
++pub struct BorderGrid {
++    pub rows: Vec<BorderRow>,
++}
++
++/// A solid rectangle, in pixels relative to the top left of the grid.
++#[derive(Debug, Clone, Copy, PartialEq, Eq)]
++pub struct BorderRect {
++    pub x0: i32,
++    pub y0: i32,
++    pub x1: i32,
++    pub y1: i32,
++    pub color: BorderColor,
++    pub above_text: bool,
++}
++
++/// Extract the borders from a line.
++pub fn collect_row(line: &Line, cols: usize) -> BorderRow {
++    let mut row: BorderRow = vec![];
++    for cell in line.visible_cells() {
++        let Some(set) = cell.attrs().border() else {
++            continue;
++        };
++        let idx = cell.cell_index();
++        if idx >= cols {
++            break;
++        }
++        let width = cell.width().max(1).min(cols - idx);
++        if row.len() < idx + width {
++            row.resize(idx + width, None);
++        }
++        if width == 1 {
++            row[idx] = Some(Arc::clone(set));
++            continue;
++        }
++        // A wide character: each of the cells that it occupies takes the
++        // border, except for the edges that would fall inside the glyph
++        for i in 0..width {
++            let mut omit = 0;
++            if i > 0 {
++                omit |= border::LEFT;
++            }
++            if i + 1 < width {
++                omit |= border::RIGHT;
++            }
++            let set = set.without(omit);
++            row[idx + i] = if set.is_empty() {
++                None
++            } else {
++                Some(Arc::new(set))
++            };
++        }
++    }
++    row
++}
++
++/// A stroke as seen from a joint: the pixels that it spans across its
++/// own axis, and the thickness of each of its two lines if it is double.
++#[derive(Debug, Clone, Copy)]
++struct Arm {
++    lo: i32,
++    hi: i32,
++    rail: Option<i32>,
++}
++
++/// Refers to a stroke that may meet the end of a segment
++#[derive(Clone, Copy)]
++enum Ref {
++    /// An outer edge segment of the cell at this row and column offset
++    Edge(isize, isize, usize),
++    /// A centre arm of the cell at this row and column offset
++    Centre(isize, isize, usize),
++    /// An outer edge segment of this cell: its inside stroke if it has
++    /// one, otherwise the centred stroke on that edge
++    Local(usize),
++}
++
++#[derive(Clone, Copy, PartialEq, Eq)]
++enum Axis {
++    Horizontal,
++    Vertical,
++}
++
++fn axis(s: usize) -> Axis {
++    match s {
++        seg::TOP_LEFT
++        | seg::TOP_RIGHT
++        | seg::BOTTOM_LEFT
++        | seg::BOTTOM_RIGHT
++        | seg::H_LEFT
++        | seg::H_RIGHT => Axis::Horizontal,
++        _ => Axis::Vertical,
++    }
++}
++
++fn is_outer_edge(s: usize) -> bool {
++    s < seg::H_LEFT
++}
++
++/// Whether the segment is the first or second half of its line
++fn is_first_half(s: usize) -> bool {
++    matches!(
++        s,
++        seg::TOP_LEFT
++            | seg::BOTTOM_LEFT
++            | seg::H_LEFT
++            | seg::LEFT_TOP
++            | seg::RIGHT_TOP
++            | seg::V_TOP
++    )
++}
++
++/// For an outer edge segment, the neighbouring cell (as a row and column
++/// offset) and its segment that lie on the same line.
++fn partner(s: usize) -> (isize, isize, usize) {
++    match s {
++        seg::TOP_LEFT => (-1, 0, seg::BOTTOM_LEFT),
++        seg::TOP_RIGHT => (-1, 0, seg::BOTTOM_RIGHT),
++        seg::BOTTOM_LEFT => (1, 0, seg::TOP_LEFT),
++        seg::BOTTOM_RIGHT => (1, 0, seg::TOP_RIGHT),
++        seg::LEFT_TOP => (0, -1, seg::RIGHT_TOP),
++        seg::LEFT_BOTTOM => (0, -1, seg::RIGHT_BOTTOM),
++        seg::RIGHT_TOP => (0, 1, seg::LEFT_TOP),
++        seg::RIGHT_BOTTOM => (0, 1, seg::LEFT_BOTTOM),
++        _ => unreachable!("centre arms are not shared"),
++    }
++}
++
++/// The strokes that can meet a segment at its start (`end == false`) or
++/// its end: the one continuing the line beyond the joint, then the
++/// perpendicular ones on the low (up/left) and high (down/right) side.
++fn joint(s: usize, end: bool) -> [Ref; 3] {
++    use seg::*;
++    use Ref::*;
++    match (s, end) {
++        (TOP_LEFT, false) => [
++            Edge(0, -1, TOP_RIGHT),
++            Edge(-1, 0, LEFT_BOTTOM),
++            Edge(0, 0, LEFT_TOP),
++        ],
++        (TOP_LEFT, true) => [
++            Edge(0, 0, TOP_RIGHT),
++            Centre(-1, 0, V_BOTTOM),
++            Centre(0, 0, V_TOP),
++        ],
++        (TOP_RIGHT, false) => [
++            Edge(0, 0, TOP_LEFT),
++            Centre(-1, 0, V_BOTTOM),
++            Centre(0, 0, V_TOP),
++        ],
++        (TOP_RIGHT, true) => [
++            Edge(0, 1, TOP_LEFT),
++            Edge(-1, 0, RIGHT_BOTTOM),
++            Edge(0, 0, RIGHT_TOP),
++        ],
++        (BOTTOM_LEFT, false) => [
++            Edge(0, -1, BOTTOM_RIGHT),
++            Edge(0, 0, LEFT_BOTTOM),
++            Edge(1, 0, LEFT_TOP),
++        ],
++        (BOTTOM_LEFT, true) => [
++            Edge(0, 0, BOTTOM_RIGHT),
++            Centre(0, 0, V_BOTTOM),
++            Centre(1, 0, V_TOP),
++        ],
++        (BOTTOM_RIGHT, false) => [
++            Edge(0, 0, BOTTOM_LEFT),
++            Centre(0, 0, V_BOTTOM),
++            Centre(1, 0, V_TOP),
++        ],
++        (BOTTOM_RIGHT, true) => [
++            Edge(0, 1, BOTTOM_LEFT),
++            Edge(0, 0, RIGHT_BOTTOM),
++            Edge(1, 0, RIGHT_TOP),
++        ],
++        (H_LEFT, false) => [Centre(0, -1, H_RIGHT), Local(LEFT_TOP), Local(LEFT_BOTTOM)],
++        (H_LEFT, true) => [
++            Centre(0, 0, H_RIGHT),
++            Centre(0, 0, V_TOP),
++            Centre(0, 0, V_BOTTOM),
++        ],
++        (H_RIGHT, false) => [
++            Centre(0, 0, H_LEFT),
++            Centre(0, 0, V_TOP),
++            Centre(0, 0, V_BOTTOM),
++        ],
++        (H_RIGHT, true) => [Centre(0, 1, H_LEFT), Local(RIGHT_TOP), Local(RIGHT_BOTTOM)],
++        (LEFT_TOP, false) => [
++            Edge(-1, 0, LEFT_BOTTOM),
++            Edge(0, -1, TOP_RIGHT),
++            Edge(0, 0, TOP_LEFT),
++        ],
++        (LEFT_TOP, true) => [
++            Edge(0, 0, LEFT_BOTTOM),
++            Centre(0, -1, H_RIGHT),
++            Centre(0, 0, H_LEFT),
++        ],
++        (LEFT_BOTTOM, false) => [
++            Edge(0, 0, LEFT_TOP),
++            Centre(0, -1, H_RIGHT),
++            Centre(0, 0, H_LEFT),
++        ],
++        (LEFT_BOTTOM, true) => [
++            Edge(1, 0, LEFT_TOP),
++            Edge(0, -1, BOTTOM_RIGHT),
++            Edge(0, 0, BOTTOM_LEFT),
++        ],
++        (RIGHT_TOP, false) => [
++            Edge(-1, 0, RIGHT_BOTTOM),
++            Edge(0, 0, TOP_RIGHT),
++            Edge(0, 1, TOP_LEFT),
++        ],
++        (RIGHT_TOP, true) => [
++            Edge(0, 0, RIGHT_BOTTOM),
++            Centre(0, 0, H_RIGHT),
++            Centre(0, 1, H_LEFT),
++        ],
++        (RIGHT_BOTTOM, false) => [
++            Edge(0, 0, RIGHT_TOP),
++            Centre(0, 0, H_RIGHT),
++            Centre(0, 1, H_LEFT),
++        ],
++        (RIGHT_BOTTOM, true) => [
++            Edge(1, 0, RIGHT_TOP),
++            Edge(0, 0, BOTTOM_RIGHT),
++            Edge(0, 1, BOTTOM_LEFT),
++        ],
++        (V_TOP, false) => [Centre(-1, 0, V_BOTTOM), Local(TOP_LEFT), Local(TOP_RIGHT)],
++        (V_TOP, true) => [
++            Centre(0, 0, V_BOTTOM),
++            Centre(0, 0, H_LEFT),
++            Centre(0, 0, H_RIGHT),
++        ],
++        (V_BOTTOM, false) => [
++            Centre(0, 0, V_TOP),
++            Centre(0, 0, H_LEFT),
++            Centre(0, 0, H_RIGHT),
++        ],
++        (V_BOTTOM, true) => [Centre(1, 0, V_TOP), Local(BOTTOM_LEFT), Local(BOTTOM_RIGHT)],
++        _ => unreachable!("there are twelve segments"),
++    }
++}
++
++/// Decide where an end of a stroke lies along its own axis.
++/// `j` is where the joint is, and `body_after` says on which side of the
++/// joint the stroke is.  `opp` is the stroke that continues the line on
++/// the other side of the joint, and `lo` and `hi` are the perpendicular
++/// strokes that meet it.
++/// Returns the position for the low and high side of the stroke; these
++/// differ only for double strokes, whose two lines end separately.
++///
++/// Strokes join the way that the box drawing characters do: a corner is
++/// filled out to its outside edge, a stroke that meets the side of a
++/// line stops at the nearer side of that line, and double lines connect
++/// outer to outer and inner to inner, leaving their interior open.
++fn solve(
++    arm: &Arm,
++    j: i32,
++    body_after: bool,
++    opp: Option<Arm>,
++    lo: Option<Arm>,
++    hi: Option<Arm>,
++) -> (i32, i32) {
++    // The side of a perpendicular stroke nearest to the body of this one
++    let near = |p: &Arm| if body_after { p.hi } else { p.lo };
++    let far = |p: &Arm| if body_after { p.lo } else { p.hi };
++
++    if arm.rail.is_none() {
++        let pos = match (opp, lo, hi) {
++            (None, Some(a), Some(b)) => {
++                if body_after {
++                    near(&a).min(near(&b))
++                } else {
++                    near(&a).max(near(&b))
++                }
++            }
++            (None, Some(p), None) | (None, None, Some(p)) => far(&p),
++            _ => j,
++        };
++        return (pos, pos);
++    }
++
++    let rail_end = |own: Option<Arm>, other: Option<Arm>| match (own, opp, other) {
++        // Meet the line of a double stroke that faces this one
++        (
++            Some(
++                p @ Arm {
++                    rail: Some(rail), ..
++                },
++            ),
++            _,
++            _,
++        ) => {
++            if body_after {
++                near(&p) - rail
++            } else {
++                near(&p) + rail
++            }
++        }
++        (Some(_), Some(_), _) => j,
++        (Some(p), None, Some(_)) => near(&p),
++        (Some(p), None, None) => far(&p),
++        (None, Some(_), _) => j,
++        (None, None, Some(p)) => far(&p),
++        (None, None, None) => j,
++    };
++    (rail_end(lo, hi), rail_end(hi, lo))
++}
++
++struct Layout<'a> {
++    grid: &'a BorderGrid,
++    cell_width: i32,
++    cell_height: i32,
++}
++
++impl<'a> Layout<'a> {
++    fn stroke(&self, row: isize, col: isize, s: usize) -> Option<&'a BorderStroke> {
++        if row < 0 || col < 0 {
++            return None;
++        }
++        self.grid
++            .rows
++            .get(row as usize)?
++            .get(col as usize)?
++            .as_ref()?
++            .segment(s)
++    }
++
++    /// Thickness in pixels.  Widths are measured against the cell width
++    /// for both horizontal and vertical strokes.
++    fn thickness(&self, stroke: &BorderStroke) -> i32 {
++        let t = ((stroke.width as i32 * self.cell_width + 128) / 256).max(1);
++        match stroke.style {
++            // Two lines and the gap between them need a pixel each
++            BorderStyle::Double => t.max(3),
++            _ => t,
++        }
++    }
++
++    /// The pixels that the stroke spans across its own axis
++    fn span(&self, row: isize, col: isize, s: usize, stroke: &BorderStroke) -> (i32, i32) {
++        let t = self.thickness(stroke);
++        let x0 = col as i32 * self.cell_width;
++        let y0 = row as i32 * self.cell_height;
++        let x1 = x0 + self.cell_width;
++        let y1 = y0 + self.cell_height;
++        let centred = |p: i32| (p - t / 2, p - t / 2 + t);
++        match s {
++            seg::TOP_LEFT | seg::TOP_RIGHT if stroke.centered => centred(y0),
++            seg::TOP_LEFT | seg::TOP_RIGHT => (y0, y0 + t),
++            seg::BOTTOM_LEFT | seg::BOTTOM_RIGHT if stroke.centered => centred(y1),
++            seg::BOTTOM_LEFT | seg::BOTTOM_RIGHT => (y1 - t, y1),
++            seg::LEFT_TOP | seg::LEFT_BOTTOM if stroke.centered => centred(x0),
++            seg::LEFT_TOP | seg::LEFT_BOTTOM => (x0, x0 + t),
++            seg::RIGHT_TOP | seg::RIGHT_BOTTOM if stroke.centered => centred(x1),
++            seg::RIGHT_TOP | seg::RIGHT_BOTTOM => (x1 - t, x1),
++            seg::H_LEFT | seg::H_RIGHT => centred(y0 + self.cell_height / 2),
++            _ => centred(x0 + self.cell_width / 2),
++        }
++    }
++
++    /// The pixels that the segment covers along its own axis, before
++    /// taking account of what it meets at either end
++    fn extent(&self, row: isize, col: isize, s: usize) -> (i32, i32) {
++        let (start, len) = match axis(s) {
++            Axis::Horizontal => (col as i32 * self.cell_width, self.cell_width),
++            Axis::Vertical => (row as i32 * self.cell_height, self.cell_height),
++        };
++        if is_first_half(s) {
++            (start, start + len / 2)
++        } else {
++            (start + len / 2, start + len)
++        }
++    }
++
++    /// Of the centred strokes on the line that the outer edge segment
++    /// lies on, returns the one that is drawn: the one with the higher
++    /// priority, then the greater width, then the one that belongs to
++    /// the right-hand or lower cell.
++    fn shared(&self, row: isize, col: isize, s: usize) -> Option<(isize, isize, usize)> {
++        let (dr, dc, ps) = partner(s);
++        let own = self.stroke(row, col, s).filter(|st| st.centered);
++        let other = self.stroke(row + dr, col + dc, ps).filter(|st| st.centered);
++        let other_pos = (row + dr, col + dc, ps);
++        match (own, other) {
++            (None, None) => None,
++            (Some(_), None) => Some((row, col, s)),
++            (None, Some(_)) => Some(other_pos),
++            (Some(a), Some(b)) => {
++                let a_rank = (a.priority, a.width);
++                let b_rank = (b.priority, b.width);
++                // The partner is the lower or right-hand cell when this
++                // segment is on the bottom or right of its cell
++                let other_is_after = dr > 0 || dc > 0;
++                if a_rank > b_rank || (a_rank == b_rank && !other_is_after) {
++                    Some((row, col, s))
++                } else {
++                    Some(other_pos)
++                }
++            }
++        }
++    }
++
++    fn arm(&self, row: isize, col: isize, s: usize) -> Option<Arm> {
++        let stroke = self.stroke(row, col, s)?;
++        let (lo, hi) = self.span(row, col, s, stroke);
++        let rail = match stroke.style {
++            BorderStyle::Solid => None,
++            BorderStyle::Double => Some(((hi - lo + 1) / 3).max(1)),
++            // These don't reach the ends of their segment
++            BorderStyle::Dashed | BorderStyle::Dotted => return None,
++        };
++        Some(Arm { lo, hi, rail })
++    }
++
++    /// Resolve a reference made by a segment of the cell at row, col.
++    /// `inside` is true when that segment is an inside stroke; those
++    /// only join with the strokes of their own cell.
++    fn resolve(&self, row: isize, col: isize, r: Ref, inside: bool) -> Option<Arm> {
++        match r {
++            Ref::Edge(dr, dc, s) => {
++                if inside {
++                    if (dr, dc) != (0, 0) || self.stroke(row, col, s)?.centered {
++                        return None;
++                    }
++                    self.arm(row, col, s)
++                } else {
++                    let (row, col, s) = self.shared(row + dr, col + dc, s)?;
++                    self.arm(row, col, s)
++                }
++            }
++            Ref::Centre(dr, dc, s) => {
++                if inside && (dr, dc) != (0, 0) {
++                    return None;
++                }
++                self.arm(row + dr, col + dc, s)
++            }
++            Ref::Local(s) => match self.stroke(row, col, s) {
++                Some(stroke) if !stroke.centered => self.arm(row, col, s),
++                _ => {
++                    let (row, col, s) = self.shared(row, col, s)?;
++                    self.arm(row, col, s)
++                }
++            },
++        }
++    }
++
++    fn segment(&self, row: isize, col: isize, s: usize, out: &mut Vec<BorderRect>) {
++        let Some(stroke) = self.stroke(row, col, s) else {
++            return;
++        };
++        if is_outer_edge(s) && stroke.centered && self.shared(row, col, s) != Some((row, col, s)) {
++            // The neighbouring cell draws this edge
++            return;
++        }
++
++        let (lo, hi) = self.span(row, col, s, stroke);
++        let (start, end) = self.extent(row, col, s);
++        let horizontal = axis(s) == Axis::Horizontal;
++        let mut push = |along: (i32, i32), across: (i32, i32)| {
++            if along.0 >= along.1 || across.0 >= across.1 {
++                return;
++            }
++            let (x, y) = if horizontal {
++                (along, across)
++            } else {
++                (across, along)
++            };
++            out.push(BorderRect {
++                x0: x.0,
++                y0: y.0,
++                x1: x.1,
++                y1: y.1,
++                color: stroke.color,
++                above_text: stroke.above_text,
++            });
++        };
++
++        match stroke.style {
++            BorderStyle::Dashed => {
++                // One dash covering the middle half
++                let len = end - start;
++                let dash = (len / 2).max(1);
++                let from = start + (len - dash) / 2;
++                push((from, from + dash), (lo, hi));
++            }
++            BorderStyle::Dotted => {
++                // One square dot, as wide as the stroke, at the middle
++                let t = hi - lo;
++                let from = start + (end - start - t) / 2;
++                push((from, from + t), (lo, hi));
++            }
++            BorderStyle::Solid | BorderStyle::Double => {
++                let inside = is_outer_edge(s) && !stroke.centered;
++                let arm = Arm {
++                    lo,
++                    hi,
++                    rail: match stroke.style {
++                        BorderStyle::Double => Some(((hi - lo + 1) / 3).max(1)),
++                        _ => None,
++                    },
++                };
++                let ends = |end: bool, j: i32| {
++                    let [opp, low, high] = joint(s, end);
++                    solve(
++                        &arm,
++                        j,
++                        !end,
++                        self.resolve(row, col, opp, inside),
++                        self.resolve(row, col, low, inside),
++                        self.resolve(row, col, high, inside),
++                    )
++                };
++                let from = ends(false, start);
++                let to = ends(true, end);
++                match arm.rail {
++                    None => push((from.0, to.0), (lo, hi)),
++                    Some(rail) => {
++                        push((from.0, to.0), (lo, lo + rail));
++                        push((from.1, to.1), (hi - rail, hi));
++                    }
++                }
++            }
++        }
++    }
++}
++
++impl BorderGrid {
++    pub fn is_empty(&self) -> bool {
++        self.rows.iter().all(|row| row.is_empty())
++    }
++
++    /// Record the borders of the line at the given row of the viewport
++    pub fn set_row(&mut self, row: usize, line: &Line, cols: usize) {
++        let borders = collect_row(line, cols);
++        if borders.is_empty() && self.rows.len() <= row {
++            return;
++        }
++        if self.rows.len() <= row {
++            self.rows.resize_with(row + 1, Vec::new);
++        }
++        self.rows[row] = borders;
++    }
++
++    /// Compute the rectangles to draw, in drawing order: rows from top
++    /// to bottom, cells from left to right, segments in bit order.
++    /// Later rectangles cover earlier ones.
++    pub fn layout(&self, cell_width: i32, cell_height: i32) -> Vec<BorderRect> {
++        let layout = Layout {
++            grid: self,
++            cell_width,
++            cell_height,
++        };
++        let mut out = vec![];
++        for (row, cells) in self.rows.iter().enumerate() {
++            for (col, set) in cells.iter().enumerate() {
++                if set.is_none() {
++                    continue;
++                }
++                for s in 0..border::SEGMENT_COUNT {
++                    layout.segment(row as isize, col as isize, s, &mut out);
++                }
++            }
++        }
++        out
++    }
++}
++
++impl crate::TermWindow {
++    /// Paint the borders of the cells of a pane.
++    /// `left` and `top` are the pixel position of the top left cell of
++    /// the pane, which has the given number of columns and rows.
++    pub fn paint_cell_borders(
++        &self,
++        layers: &mut TripleLayerQuadAllocator,
++        grid: &BorderGrid,
++        palette: &ColorPalette,
++        left: f32,
++        top: f32,
++        cols: usize,
++        rows: usize,
++        hsv: Option<HsbTransform>,
++    ) -> anyhow::Result<()> {
++        let cell_width = self.render_metrics.cell_size.width as i32;
++        let cell_height = self.render_metrics.cell_size.height as i32;
++        if cell_width < 1 || cell_height < 1 {
++            return Ok(());
++        }
++        // Strokes past the edge of the pane are clipped
++        let max_x = cols as i32 * cell_width;
++        let max_y = rows as i32 * cell_height;
++
++        for rect in grid.layout(cell_width, cell_height) {
++            let x0 = rect.x0.max(0);
++            let y0 = rect.y0.max(0);
++            let x1 = rect.x1.min(max_x);
++            let y1 = rect.y1.min(max_y);
++            if x0 >= x1 || y0 >= y1 {
++                continue;
++            }
++            // Palette and foreground colours are resolved when drawing,
++            // so that they follow changes to the palette.
++            // Borders never depend on the colours of the cell.
++            let color: LinearRgba = match rect.color {
++                BorderColor::Rgb(r, g, b) => LinearRgba::with_srgba(r, g, b, 255),
++                BorderColor::Palette(idx) => palette.colors.0[idx as usize].to_linear(),
++                BorderColor::Foreground => palette.foreground.to_linear(),
++            };
++            // Layer 0 is above the cell backgrounds and below the text,
++            // because this runs after the lines have been painted.
++            let mut quad = self.filled_rectangle(
++                layers,
++                if rect.above_text { 2 } else { 0 },
++                euclid::rect(
++                    left + x0 as f32,
++                    top + y0 as f32,
++                    (x1 - x0) as f32,
++                    (y1 - y0) as f32,
++                ),
++                color,
++            )?;
++            quad.set_hsv(hsv);
++        }
++        Ok(())
++    }
++}
++
++#[cfg(test)]
++mod test {
++    use super::*;
++
++    const CW: i32 = 16;
++    const CH: i32 = 32;
++
++    fn stroke(width: u8, centered: bool) -> BorderStroke {
++        BorderStroke {
++            width,
++            color: BorderColor::Foreground,
++            centered,
++            above_text: false,
++            style: BorderStyle::Solid,
++            priority: 0,
++        }
++    }
++
++    fn cell(parts: &[(u16, BorderStroke)]) -> Option<Arc<BorderSet>> {
++        let mut set = BorderSet::default();
++        for (mask, stroke) in parts {
++            set.set(*mask, *stroke);
++        }
++        Some(Arc::new(set))
++    }
++
++    /// Paints the rectangles and returns the picture, one string per
++    /// pixel row, offset so that negative coordinates are visible.
++    /// Each pixel shows how many rectangles cover it.
++    fn paint(rects: &[BorderRect], width: i32, height: i32, margin: i32) -> Vec<String> {
++        let mut rows = vec![];
++        for y in -margin..height + margin {
++            let mut line = String::new();
++            for x in -margin..width + margin {
++                let n = rects
++                    .iter()
++                    .filter(|r| x >= r.x0 && x < r.x1 && y >= r.y0 && y < r.y1)
++                    .count();
++                line.push(match n {
++                    0 => '.',
++                    1 => '#',
++                    _ => '+',
++                });
++            }
++            rows.push(line);
++        }
++        rows
++    }
++
++    fn covered(rects: &[BorderRect], x: i32, y: i32) -> bool {
++        rects
++            .iter()
++            .any(|r| x >= r.x0 && x < r.x1 && y >= r.y0 && y < r.y1)
++    }
++
++    #[test]
++    fn inside_outline_is_a_closed_ring() {
++        // width 32/256 of 16px == 2px
++        let grid = BorderGrid {
++            rows: vec![vec![cell(&[(border::OUTLINE, stroke(32, false))])]],
++        };
++        let rects = grid.layout(CW, CH);
++        assert_eq!(rects.len(), 8);
++        for y in 0..CH {
++            for x in 0..CW {
++                let on_ring = x < 2 || x >= CW - 2 || y < 2 || y >= CH - 2;
++                assert_eq!(covered(&rects, x, y), on_ring, "x={x} y={y}");
++            }
++        }
++        // Nothing outside of the cell
++        for r in &rects {
++            assert!(
++                r.x0 >= 0 && r.y0 >= 0 && r.x1 <= CW && r.y1 <= CH,
++                "{:?}",
++                r
++            );
++        }
++    }
++
++    #[test]
++    fn centred_outline_fills_its_corners() {
++        // 4px wide, centred on the cell edges: 2px either side
++        let grid = BorderGrid {
++            rows: vec![
++                vec![],
++                vec![None, cell(&[(border::OUTLINE, stroke(64, true))])],
++            ],
++        };
++        let rects = grid.layout(CW, CH);
++        let (x0, y0, x1, y1) = (CW, CH, 2 * CW, 2 * CH);
++        for y in y0 - 4..y1 + 4 {
++            for x in x0 - 4..x1 + 4 {
++                let in_outer = x >= x0 - 2 && x < x1 + 2 && y >= y0 - 2 && y < y1 + 2;
++                let in_inner = x >= x0 + 2 && x < x1 - 2 && y >= y0 + 2 && y < y1 - 2;
++                assert_eq!(
++                    covered(&rects, x, y),
++                    in_outer && !in_inner,
++                    "x={x} y={y}\n{}",
++                    paint(&rects, 3 * CW, 3 * CH, 0).join("\n")
++                );
++            }
++        }
++    }
++
++    #[test]
++    fn shared_edges_are_drawn_once() {
++        let thin = stroke(16, true);
++        let wide = stroke(48, true);
++        let urgent = BorderStroke {
++            priority: 1,
++            color: BorderColor::Palette(1),
++            ..thin
++        };
++
++        // Equal strokes: the right-hand cell draws the shared edge
++        let grid = BorderGrid {
++            rows: vec![vec![
++                cell(&[(border::RIGHT, thin)]),
++                cell(&[(border::LEFT, thin)]),
++            ]],
++        };
++        let rects = grid.layout(CW, CH);
++        assert_eq!(rects.len(), 2, "{rects:?}");
++        assert!(rects.iter().all(|r| r.x0 == CW && r.x1 == CW + 1));
++
++        // The wider stroke wins
++        let grid = BorderGrid {
++            rows: vec![vec![
++                cell(&[(border::RIGHT, wide)]),
++                cell(&[(border::LEFT, thin)]),
++            ]],
++        };
++        let rects = grid.layout(CW, CH);
++        assert_eq!(rects.len(), 2, "{rects:?}");
++        assert!(rects.iter().all(|r| r.x1 - r.x0 == 3));
++
++        // Priority beats width, whichever cell it is on
++        let grid = BorderGrid {
++            rows: vec![
++                vec![cell(&[(border::BOTTOM, urgent)])],
++                vec![cell(&[(border::TOP, wide)])],
++            ],
++        };
++        let rects = grid.layout(CW, CH);
++        assert_eq!(rects.len(), 2, "{rects:?}");
++        assert!(rects
++            .iter()
++            .all(|r| r.color == BorderColor::Palette(1) && r.y0 == CH && r.y1 == CH + 1));
++
++        // Inside strokes never merge
++        let inside = stroke(16, false);
++        let grid = BorderGrid {
++            rows: vec![vec![
++                cell(&[(border::RIGHT, inside)]),
++                cell(&[(border::LEFT, inside)]),
++            ]],
++        };
++        assert_eq!(grid.layout(CW, CH).len(), 4);
++    }
++
++    #[test]
++    fn a_stem_stops_at_the_side_of_a_line() {
++        // A horizontal line through the middle with a stem going down
++        let s = stroke(64, true);
++        let grid = BorderGrid {
++            rows: vec![vec![cell(&[(
++                border::H_LEFT | border::H_RIGHT | border::V_BOTTOM,
++                s,
++            )])]],
++        };
++        let rects = grid.layout(CW, CH);
++        let stem = rects.iter().find(|r| r.x1 - r.x0 == 4).unwrap();
++        // The line spans y 14..18; the stem starts below it
++        assert_eq!((stem.y0, stem.y1), (18, CH));
++        let picture = paint(&rects, CW, CH, 0);
++        assert!(
++            !picture.iter().any(|row| row.contains('+')),
++            "{:#?}",
++            picture
++        );
++    }
++
++    #[test]
++    fn quadrant_outline_is_closed() {
++        // The outline of the upper left quadrant: every corner is filled
++        let s = stroke(64, true);
++        let mask = border::TOP_LEFT | border::LEFT_TOP | border::H_LEFT | border::V_TOP;
++        let grid = BorderGrid {
++            rows: vec![vec![], vec![None, cell(&[(mask, s)])]],
++        };
++        let rects = grid.layout(CW, CH);
++        let (x0, y0) = (CW, CH);
++        let (xm, ym) = (x0 + CW / 2, y0 + CH / 2);
++        for y in y0 - 4..ym + 4 {
++            for x in x0 - 4..xm + 4 {
++                let in_outer = x >= x0 - 2 && x < xm + 2 && y >= y0 - 2 && y < ym + 2;
++                let in_inner = x >= x0 + 2 && x < xm - 2 && y >= y0 + 2 && y < ym - 2;
++                assert_eq!(
++                    covered(&rects, x, y),
++                    in_outer && !in_inner,
++                    "x={x} y={y}\n{}",
++                    paint(&rects, 3 * CW, 3 * CH, 0).join("\n")
++                );
++            }
++        }
++    }
++
++    #[test]
++    fn double_corner_connects_outer_to_outer() {
++        // 6px double: two 2px lines with a 2px gap
++        let s = BorderStroke {
++            style: BorderStyle::Double,
++            ..stroke(96, false)
++        };
++        assert_eq!(s.width, 96);
++        let grid = BorderGrid {
++            rows: vec![vec![cell(&[(border::TOP_LEFT | border::LEFT_TOP, s)])]],
++        };
++        let rects = grid.layout(CW, CH);
++        let picture = paint(&rects, 8, 8, 0);
++        assert_eq!(
++            picture,
++            vec![
++                "++######", "++######", "##......", "##......", "##..++##", "##..++##", "##..##..",
++                "##..##..",
++            ],
++            "{picture:#?}"
++        );
++    }
++
++    #[test]
++    fn dashes_and_dots() {
++        let dashed = BorderStroke {
++            style: BorderStyle::Dashed,
++            ..stroke(32, false)
++        };
++        let dotted = BorderStroke {
++            style: BorderStyle::Dotted,
++            ..stroke(32, false)
++        };
++        let grid = BorderGrid {
++            rows: vec![vec![cell(&[
++                (border::TOP, dashed),
++                (border::BOTTOM, dotted),
++            ])]],
++        };
++        let rects = grid.layout(CW, CH);
++        let picture = paint(&rects, CW, CH, 0);
++        assert_eq!(picture[0], "..####....####..");
++        assert_eq!(picture[1], "..####....####..");
++        assert_eq!(picture[2], "................");
++        assert_eq!(picture[CH as usize - 1], "...##......##...");
++    }
++
++    #[test]
++    fn wide_cells_have_no_line_inside_the_glyph() {
++        let mut attrs = wezterm_term::CellAttributes::default();
++        attrs.set_border(cell(&[(border::OUTLINE, stroke(16, false))]));
++        let mut line = Line::with_width(0, 0);
++        line.set_cell(
++            1,
++            termwiz::cell::Cell::new_grapheme("\u{65e5}", attrs, None),
++            1,
++        );
++        let row = collect_row(&line, 10);
++        assert_eq!(row.len(), 3);
++        assert!(row[0].is_none());
++        assert_eq!(
++            row[1].as_ref().unwrap().mask(),
++            border::OUTLINE & !border::RIGHT
++        );
++        assert_eq!(
++            row[2].as_ref().unwrap().mask(),
++            border::OUTLINE & !border::LEFT
++        );
++        // Clipped to the width of the pane
++        assert_eq!(collect_row(&line, 2).len(), 2);
++    }
++}
+diff --git a/wezterm-gui/src/termwindow/render/mod.rs b/wezterm-gui/src/termwindow/render/mod.rs
+index 1cb777d..93cc2d6 100644
+--- a/wezterm-gui/src/termwindow/render/mod.rs
++++ b/wezterm-gui/src/termwindow/render/mod.rs
+@@ -35,6 +35,7 @@ use wezterm_term::{CellAttributes, Line, StableRowIndex};
+ use window::color::LinearRgba;
+ 
+ pub mod borders;
++pub mod cell_border;
+ pub mod corners;
+ pub mod draw;
+ pub mod fancy_tab_bar;
+diff --git a/wezterm-gui/src/termwindow/render/pane.rs b/wezterm-gui/src/termwindow/render/pane.rs
+index 4af4638..6d2a3a6 100644
+--- a/wezterm-gui/src/termwindow/render/pane.rs
++++ b/wezterm-gui/src/termwindow/render/pane.rs
+@@ -1,6 +1,7 @@
+ use crate::quad::{HeapQuadAllocator, QuadTrait, TripleLayerQuadAllocator};
+ use crate::selection::SelectionRange;
+ use crate::termwindow::box_model::*;
++use crate::termwindow::render::cell_border::BorderGrid;
+ use crate::termwindow::render::{
+     same_hyperlink, CursorProperties, LineQuadCacheKey, LineQuadCacheValue, LineToEleShapeCacheKey,
+     RenderScreenLineParams,
+@@ -302,6 +303,7 @@ impl crate::TermWindow {
+         let cursor_is_default_color =
+             palette.cursor_fg == global_cursor_fg && palette.cursor_bg == global_cursor_bg;
+ 
++        let border_grid;
+         {
+             let stable_range = match current_viewport {
+                 Some(top) => top..top + dims.viewport_rows as StableRowIndex,
+@@ -334,6 +336,7 @@ impl crate::TermWindow {
+                 filled_box: TextureRect,
+                 window_is_transparent: bool,
+                 layers: &'a mut TripleLayerQuadAllocator<'b>,
++                border_grid: BorderGrid,
+                 error: Option<anyhow::Error>,
+             }
+ 
+@@ -364,6 +367,7 @@ impl crate::TermWindow {
+                 filled_box,
+                 window_is_transparent,
+                 layers,
++                border_grid: BorderGrid::default(),
+                 error: None,
+             };
+ 
+@@ -557,6 +561,7 @@ impl crate::TermWindow {
+             impl<'a, 'b> WithPaneLines for LineRender<'a, 'b> {
+                 fn with_lines_mut(&mut self, stable_top: StableRowIndex, lines: &mut [&mut Line]) {
+                     for (line_idx, line) in lines.iter().enumerate() {
++                        self.border_grid.set_row(line_idx, line, self.dims.cols);
+                         if let Err(err) = self.render_line(stable_top, line_idx, line) {
+                             self.error.replace(err);
+                             return;
+@@ -569,6 +574,31 @@ impl crate::TermWindow {
+             if let Some(error) = render.error.take() {
+                 return Err(error).context("error while calling with_lines_mut");
+             }
++            border_grid = std::mem::take(&mut render.border_grid);
++        }
++
++        if !border_grid.is_empty() {
++            // Cell borders are painted after all of the lines, so that
++            // they are above the cell backgrounds, and because strokes
++            // on shared edges depend on the neighbouring lines.
++            let left_pixel_x = padding_left
++                + border.left.get() as f32
++                + (pos.left as f32 * self.render_metrics.cell_size.width as f32);
++            self.paint_cell_borders(
++                layers,
++                &border_grid,
++                &palette,
++                left_pixel_x,
++                top_pixel_y + (pos.top as f32 * self.render_metrics.cell_size.height as f32),
++                dims.cols,
++                dims.viewport_rows,
++                if pos.is_active {
++                    None
++                } else {
++                    Some(config.inactive_pane_hsb)
++                },
++            )
++            .context("paint_cell_borders")?;
+         }
+ 
+         /*

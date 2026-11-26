@@ -26,6 +26,9 @@ let
             commandLineArgs = "--ozone-platform-hint=auto --enable-features=WaylandWindowDecorations";
         };
         wavebox        = pkgs.callPackage ../packages/wavebox-beta {};
+        # nixpkgs WezTerm + the cell border protocol patch (2026-11-20); falls
+        # back to stock WezTerm, with a warning, when nixpkgs bumps it.
+        wezterm        = pkgs.callPackage ../packages/wezterm {};
     };
 
     # --- System Python ---
@@ -211,7 +214,7 @@ let
             rar
             unrar
             unzip
-            wezterm
+            #wezterm # 2026-11-20: now customPkgs.wezterm (../packages/wezterm, cell borders)
             wl-clipboard
         ];
 
