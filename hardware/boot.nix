@@ -86,7 +86,7 @@
 
         loader = {
             grub.enable = false;
-            timeout = 1;
+            timeout = 3;
 
             systemd-boot = {
                 enable = true;
