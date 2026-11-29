@@ -4,22 +4,7 @@
     ];
 
     boot = {
-        kernelPackages = (pkgs.linuxPackagesFor (pkgs.linux_xanmod_latest.override (old: {
-            kernelPatches = builtins.filter
-                (p: !(lib.versionAtLeast pkgs.linux_xanmod_latest.version "7.3"
-                      && p.name == pkgs.kernelPatches.tools_128bit_types.name))
-                old.kernelPatches;
-        }))).extend (final: prev: {
-            ryzen-smu = prev.ryzen-smu.overrideAttrs (old: {
-                postInstall = (old.postInstall or "") + ''
-                    rm -f $out/lib/modules/${final.kernel.modDirVersion}/kernel/drivers/ryzen_smu/ryzen_smu.ko
-                    make -C ${final.kernel.dev}/lib/modules/${final.kernel.modDirVersion}/build M="$PWD" \
-                        ${lib.escapeShellArgs final.kernelModuleMakeFlags} \
-                        INSTALL_MOD_PATH=$out INSTALL_MOD_DIR=kernel/drivers/ryzen_smu DEPMOD=true \
-                        modules_install
-                '';
-            });
-        });
+        kernelPackages = pkgs.linuxPackages_xanmod_latest;
 
         initrd = {
             kernelModules = [

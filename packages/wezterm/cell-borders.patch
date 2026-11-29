@@ -144,7 +144,7 @@ index 0000000..bf7a143
 +    }
 +}
 diff --git a/term/src/terminalstate/mod.rs b/term/src/terminalstate/mod.rs
-index 6fc0e7f..10f6bba 100644
+index 13f29b3..5a2eff2 100644
 --- a/term/src/terminalstate/mod.rs
 +++ b/term/src/terminalstate/mod.rs
 @@ -26,6 +26,7 @@ use wezterm_escape_parser::csi::{
