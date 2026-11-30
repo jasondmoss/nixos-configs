@@ -264,24 +264,29 @@ pkgs.stdenv.mkDerivation rec {
     # Fix shebangs (can't be done as static patch - needs Nix store paths)
     patchShebangs src build configure scripts man
 
-    # Fix build scripts that use /var/tmp (not available in Nix sandbox)
-    # Substitute with TMPDIR which Nix sets up correctly
-    for f in src/pmdas/bind2/mk.rewrite \
-             src/pmdas/jbd2/mk.rewrite \
-             src/pmdas/linux/mk.rewrite \
-             src/pmdas/linux_proc/mk.rewrite; do
-      if [ -f "$f" ]; then
-        substituteInPlace "$f" --replace '/var/tmp' "$TMPDIR"
-      fi
-    done
+    # Retired 2026-11-30: the mk.rewrite scripts already use ''${TMPDIR:-/tmp}
+    # upstream, so this matched nothing and only logged warnings (plus the
+    # --replace deprecation notice).
+    # # Fix build scripts that use /var/tmp (not available in Nix sandbox)
+    # # Substitute with TMPDIR which Nix sets up correctly
+    # for f in src/pmdas/bind2/mk.rewrite \
+    #          src/pmdas/jbd2/mk.rewrite \
+    #          src/pmdas/linux/mk.rewrite \
+    #          src/pmdas/linux_proc/mk.rewrite; do
+    #   if [ -f "$f" ]; then
+    #     substituteInPlace "$f" --replace '/var/tmp' "$TMPDIR"
+    #   fi
+    # done
 
     # glibc 2.43+ makes strstr/strchr return const char * for const input
     # (C23 _Generic macros); the vendored libbpf builds with -Werror, so GCC 16
     # rejects its char * assignments. EXTRA_CFLAGS reaches the gcc-built
     # libbpf/bpftool objects only, not the clang BPF compiles (clang has no
     # -Wdiscarded-qualifiers and would fail on the unknown option).
+    # Since 7.2.3 the value comes from configure's VENDOR_CFLAGS (-fPIC, plus
+    # an arm64 __u128 workaround when needed) instead of a literal -fPIC.
     substituteInPlace vendor/GNUmakefile \
-      --replace-fail 'EXTRA_CFLAGS=-fPIC' 'EXTRA_CFLAGS="-fPIC -Wno-error=discarded-qualifiers"'
+      --replace-fail 'EXTRA_CFLAGS="$(VENDOR_CFLAGS)"' 'EXTRA_CFLAGS="$(VENDOR_CFLAGS) -Wno-error=discarded-qualifiers"'
   '';
 
   preConfigure = ''

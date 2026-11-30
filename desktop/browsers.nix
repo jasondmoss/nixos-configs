@@ -49,14 +49,16 @@
         sessionVariables.DEFAULT_BROWSER = "/run/current-system/sw/bin/firefox-nightly";
 
         etc = {
-            "1password/custom_allowed_browsers" = {
-                text = ''
-firefox
-firefox-nightly
-google-chrome-stable
-                '';
-                mode = "0755";
-            };
+            # 1Password browser-integration allowlist — retired 2026-11-30
+            # (extension removed from all browsers; desktop app used standalone).
+            #"1password/custom_allowed_browsers" = {
+            #    text = ''
+#firefox
+#firefox-nightly
+#google-chrome-stable
+            #    '';
+            #    mode = "0755";
+            #};
 
             # Unclutter CRX for Google Chrome — retired 2026-11-20.
             #"opt/chrome/extensions".source =
