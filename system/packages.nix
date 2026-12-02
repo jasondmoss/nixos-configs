@@ -46,12 +46,15 @@ let
         ];
 
         system-tools = with pkgs; [
+            bc
             btrfs-progs
             coreutils-full
             curl
             diffutils
             dmidecode
+            dnsutils  # dig, nslookup (bind's client tools)
             dysk
+            file      # file-type detection
             htop
             inetutils
             inxi
@@ -86,7 +89,7 @@ let
             inkscape
             (mpv.override { scripts = with mpvScripts; [ sponsorblock uosc ]; })
             nomacs
-            nvtopPackages.full
+            nvtop
             pavucontrol
             realesrgan-ncnn-vulkan # Vulkan upscaler (`enlarge` shell function)
             shotcut
@@ -100,6 +103,7 @@ let
 
         development = with pkgs; [
             # Base Toolchain
+            circleci-cli # read build logs and pipelines for the Origin sites
             ddev
             gcc
             gh
@@ -214,7 +218,6 @@ let
             rar
             unrar
             unzip
-            #wezterm # 2026-11-20: now customPkgs.wezterm (../packages/wezterm, cell borders)
             wl-clipboard
         ];
 

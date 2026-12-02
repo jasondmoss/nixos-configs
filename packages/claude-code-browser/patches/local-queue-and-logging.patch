@@ -1,0 +1,63 @@
+--- a/mcp-server/server.py
++++ b/mcp-server/server.py
+@@ -23,6 +23,7 @@
+ import asyncio
+ import json
+ import logging
++import logging.handlers
+ import os
+ import secrets
+ import stat
+@@ -54,10 +55,10 @@
+ LOG_FILE = LOG_DIR / 'mcp_server.log'
+ 
+ logging.basicConfig(
+-    level=logging.DEBUG,
++    level=logging.INFO,
+     format='%(asctime)s - %(name)s - %(levelname)s - %(message)s',
+     handlers=[
+-        logging.FileHandler(LOG_FILE),
++        logging.handlers.RotatingFileHandler(LOG_FILE, maxBytes=10 * 1024 * 1024, backupCount=2),
+         logging.StreamHandler()
+     ]
+ )
+@@ -949,6 +950,18 @@
+         elif parsed.path == '/browser/poll':
+             # Extension/native host polls for pending commands
+             pending = getattr(self.server, '_pending_commands', [])
++            # Local fix: drop commands whose caller has already timed out (30 s),
++            # so a reconnecting extension never runs stale navigate/script calls.
++            now = time.time()
++            def _fresh(c):
++                try:
++                    return now - float(c.get('requestId', now)) < 35
++                except (TypeError, ValueError):
++                    return True
++            stale = [c for c in pending if not _fresh(c)]
++            if stale:
++                pending[:] = [c for c in pending if _fresh(c)]
++                logger.warning(f"Dropped {len(stale)} stale queued command(s)")
+             if pending:
+                 # Return and clear the first pending command
+                 command = pending.pop(0)
+@@ -1237,6 +1250,9 @@
+             return response
+         else:
+             connection_manager.http_pending_requests.pop(request_id, None)
++            # Local fix: remove the timed-out command so it can't run later.
++            queued = getattr(self.server, '_pending_commands', [])
++            queued[:] = [c for c in queued if c.get('requestId') != request_id]
+             logger.warning(f"Command {action} timed out after {wait_timeout:.0f}s")
+             return {
+                 'success': False,
+--- a/native-host/claudecodebrowser_host.py
++++ b/native-host/claudecodebrowser_host.py
+@@ -40,7 +40,7 @@
+     LOG_FILE.rename(backup)
+ 
+ logging.basicConfig(
+-    level=logging.DEBUG,
++    level=logging.INFO,
+     format='%(asctime)s - %(levelname)s - %(message)s',
+     handlers=[
+         logging.FileHandler(LOG_FILE),
