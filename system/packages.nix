@@ -3,6 +3,9 @@
 let
     # --- Custom Package Definitions ---
     customPkgs = {
+        # Google Antigravity desktop app (2026-12-07): nixpkgs' antigravity-hub
+        # on the manifest's newer tarball; stock once nixpkgs catches up.
+        antigravity    = pkgs.callPackage ../packages/antigravity-hub {};
         clate          = pkgs.callPackage ../packages/clate {};
         claude-code    = pkgs.callPackage ../packages/claude-code {};
         claude-desktop = pkgs.callPackage ../packages/claude-desktop {};

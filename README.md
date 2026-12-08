@@ -104,6 +104,7 @@ backend, XDG portal delegation for KDE/GTK. No input-method framework (US layout
 |-------------------|------------------------------------------------------------------------|
 | `nixpkgs.nix`     | Host platform, `allowUnfree`, overlays (Firefox Nightly, PhpStorm, Chrome Vulkan-disable + extensions dir, Steam `libgdiplus`) |
 | `networking.nix`  | iptables firewall for IPv4 and IPv6 (nothing open to the world; SSH from the LAN only), NetworkManager + OpenVPN (a dispatcher hook keeps Wi-Fi off the LAN while Ethernet is up), CoreDNS on loopback with DNS-over-TLS, OpenSSH (key-only, root disabled) |
+| `vpn-bypass.nix`  | Standing split tunnel: hosts listed in `/var/lib/vpn-bypass/hosts` (kept out of this repo) get host routes around the Proton VPN, re-resolved every 5 min and on every link-up |
 | `security.nix`    | PAM (KWallet), polkit, sudo (`execWheelOnly`), `protectKernelImage`, Lando CA, fail2ban |
 | `users.nix`       | User account and group memberships                                      |
 | `environment.nix` | Session/env vars: XDG base dirs, `Qt6_DIR`, telemetry opt-outs, Electron/Ozone Wayland, GStreamer plugin path |

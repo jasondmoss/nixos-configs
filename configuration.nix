@@ -85,6 +85,7 @@ in {
 
         # System.
         ./system/networking.nix
+        ./system/vpn-bypass.nix
         ./system/security.nix
         ./system/users.nix
         ./system/environment.nix
