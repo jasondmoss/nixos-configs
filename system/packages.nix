@@ -6,6 +6,9 @@ let
         # Google Antigravity desktop app (2026-12-07): nixpkgs' antigravity-hub
         # on the manifest's newer tarball; stock once nixpkgs catches up.
         antigravity    = pkgs.callPackage ../packages/antigravity-hub {};
+        # Breeze NG style + decoration + global themes (2026-12-12), from
+        # upstream's `ng` branch; `{ withLaunch = true; }` adds NG Launch.
+        breeze-ng      = pkgs.kdePackages.callPackage ../packages/breeze-ng {};
         clate          = pkgs.callPackage ../packages/clate {};
         claude-code    = pkgs.callPackage ../packages/claude-code {};
         claude-desktop = pkgs.callPackage ../packages/claude-desktop {};
