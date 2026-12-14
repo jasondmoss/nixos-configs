@@ -19,9 +19,10 @@
 #-- `maskTrayItems` below): the icon is swapped for a cut-out SVG from
 #-- ./icons (the app's own symbol becomes a hole in a solid shape) and then
 #-- drawn as a mask in the panel colour. Icons that already are a glyph on
-#-- transparency (Claude) only need the mask. Trade-off: a swapped icon is
-#-- static, so app-driven icon changes (MEGA's syncing/paused/warning states,
-#-- unread badges) no longer show. Only StatusNotifierItem apps can be
+#-- transparency (Claude, and MEGAsync with packages/megasync's white tray
+#-- set) only need the mask, and keep their state changes. Trade-off: a
+#-- swapped icon is static, so app-driven icon changes (unread badges) no
+#-- longer show. Only StatusNotifierItem apps can be
 #-- swapped; Plasma's own tray widgets (KDE Connect) cannot — the theme's
 #-- full-colour `kdeconnect` icon stays as it is.
 #--
@@ -119,7 +120,11 @@ in {
                 };
             });
             default = [
-                { description = "MEGAsync";       match = "^MEGAsync$";                      icon = ./icons/megasync.svg; }
+                #-- MEGAsync is not swapped since 2026-12-13: packages/megasync
+                #-- makes it draw its own white tray set (state badges, sync
+                #-- animation), which `maskTrayItems` recolours. A static swap
+                #-- hid all of that. Uncomment to go back to ./icons/megasync.svg.
+                # { description = "MEGAsync";       match = "^MEGAsync$";                      icon = ./icons/megasync.svg; }
                 { description = "1Password";      match = "^1Password_status_icon_";         icon = ./icons/1password.svg; }
                 { description = "Standard Notes"; match = "^Standard Notes_status_icon_";    icon = ./icons/standard-notes.svg; }
                 #-- Wavebox registers as chrome_status_icon_N like every

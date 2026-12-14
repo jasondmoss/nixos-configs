@@ -76,7 +76,8 @@ in {
 
                 serviceConfig = {
                     Type = "simple";
-                    ExecStart = "${pkgs.megasync}/bin/megasync";
+                    # Patched to the monochrome tray icons (packages/megasync).
+                    ExecStart = "${pkgs.callPackage ../packages/megasync { }}/bin/megasync";
                     UnsetEnvironment = "QML2_IMPORT_PATH";
                     RestrictAddressFamilies = "AF_UNIX AF_INET AF_NETLINK";
                     Restart = "on-failure";

@@ -34,7 +34,11 @@ let
   };
 in
 {
-  phpstorm = unstable.jetbrains.phpstorm.overrideAttrs (old: {
+  # Top-level `phpstorm` (pkgs/by-name since nixpkgs 2026-11-19); the old
+  # `jetbrains.phpstorm` is now an alias that only adds a rename warning.
+  # `config.jetbrains.vmopts` still applies: by-name phpstorm is built with
+  # `jetbrains.mkJetBrainsProduct`, which receives it.
+  phpstorm = unstable.phpstorm.overrideAttrs (old: {
     inherit (manifest) version;
     buildNumber = manifest.build;
 
