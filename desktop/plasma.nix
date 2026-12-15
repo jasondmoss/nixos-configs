@@ -56,6 +56,12 @@
                 x11Support = false;
 
                 settings = {
+                    # Temporary (2026-12-15): the module renamed its `tty`
+                    # setting to `x_vt` but still reads `tty` for TTYPath, so
+                    # evaluation failed with "attribute 'tty' missing". Drop
+                    # this once nixos-unstable has nixpkgs#601969.
+                    tty = 1;
+
                     clear_password = true;
                     clock = "%c";
 

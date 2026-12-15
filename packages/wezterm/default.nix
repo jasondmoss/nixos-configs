@@ -12,7 +12,9 @@
 #-- fork), so cell-borders.patch is a local port, written 2026-11-20 against
 #-- the nixpkgs pin 458a100c (0-unstable-2026-11-08), rebased 2026-11-29
 #-- onto ee6f3044 (0-unstable-2026-11-20) and re-targeted unchanged 2026-12-13
-#-- to b65608c3 (0-unstable-2026-11-29; upstream touched none of its files):
+#-- to b65608c3 (0-unstable-2026-11-29; upstream touched none of its files)
+#-- and 2026-12-15 to 01821526 (0-unstable-2026-12-10; of its files, upstream
+#-- touched only term/src/test/mod.rs, and the patch applied without fuzz):
 #--   wezterm-cell           border.rs — BorderSet / BorderStroke and the
 #--                          payload parser; the set rides in CellAttributes
 #--                          (FatAttributes.border), so the pen carries it into
@@ -44,7 +46,7 @@
 #-- applies (`nix-build -E '(import <nixpkgs/nixos> {}).pkgs.callPackage ./. {}'`
 #-- after changing `patchedVersion`), rebase it if not.
 let
-    patchedVersion = "0-unstable-2026-11-29";
+    patchedVersion = "0-unstable-2026-12-10";
 in
 if wezterm.version != patchedVersion then
     lib.warn

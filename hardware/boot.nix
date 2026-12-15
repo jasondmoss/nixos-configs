@@ -67,6 +67,16 @@
             # page cache: swap is RAM-speed here, so the kernel docs suggest
             # values above 100.
             "vm.swappiness" = 150;
+
+            # Fragmentation headroom (2026-12-14): an order-3 (32 KiB)
+            # kmalloc in nvidia_drm's atomic-state alloc, called from KWin,
+            # found no free block above 8 KiB, and the OOM killer fired
+            # with 22 GiB swap and ~7 GiB page cache still available.
+            # A bigger free reserve, earlier kswapd wake-up and more
+            # proactive compaction keep higher-order blocks available.
+            "vm.min_free_kbytes" = 262144;       # 256 MiB (was 66 MiB)
+            "vm.watermark_scale_factor" = 125;   # default 10
+            "vm.compaction_proactiveness" = 40;  # default 20
         };
 
         loader = {
