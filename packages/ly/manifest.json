@@ -1,8 +1,8 @@
 {
-  "version": "2026-12-15.a72d5df",
+  "version": "2026-12-16.746cbf6",
   "zig": "0_17",
-  "rev": "a72d5dfe48ec93fa8a66c21ff4231c98c2cd59e4",
-  "date": "2026-12-15",
-  "hash": "sha256-p0lNu/sSAJNQoopBXg3x7Bi8ZmxemYGT/meytwxI4DE=",
+  "rev": "746cbf6c2df5d471ef3b9e0565aa4344e1d37654",
+  "date": "2026-12-16",
+  "hash": "sha256-lLOsRdKy04MK6yFnQNcTkLE5AVBMxEBdUgka5+g6JN4=",
   "depsHash": "sha256-c/SG2ant3x7kwE/t5FOd6NZpIY1sp/nXf1ASqfcAo0o="
 }

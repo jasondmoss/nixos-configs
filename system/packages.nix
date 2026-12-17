@@ -20,6 +20,9 @@ let
         krema          = pkgs.kdePackages.callPackage ../packages/krema {};
         marktext       = pkgs.callPackage ../packages/marktext {};
         nyxt-custom    = pkgs.callPackage ../packages/nyxt-custom { };
+        # Proton's AI assistant (2026-12-16): updater and crash reporting off,
+        # mail reading asks first; needs protonmail-bridge-gui for mail.
+        proton-lumo    = pkgs.callPackage ../packages/proton-lumo {};
         #sddm-persev    = pkgs.callPackage ../packages/sddm-perseverance {};
         stage-manager  = pkgs.callPackage ../packages/stage-manager {};
         standardnotes  = pkgs.callPackage ../packages/standardnotes {};
@@ -58,9 +61,9 @@ let
             curl
             diffutils
             dmidecode
-            dnsutils  # dig, nslookup (bind's client tools)
+            dnsutils
             dysk
-            file      # file-type detection
+            file
             htop
             inetutils
             inxi
@@ -93,7 +96,9 @@ let
             flacon
             imagemagick
             inkscape
-            (mpv.override { scripts = with mpvScripts; [ sponsorblock uosc ]; })
+            # uosc commented out 2026-12-17: its control bar puts subtitles behind a track menu, where the
+            # stock OSC cycles them on click. Right-click pause is ~/.config/mpv/input.conf (mpv 0.42 default).
+            (mpv.override { scripts = with mpvScripts; [ sponsorblock /* uosc */ ]; })
             nomacs
             nvtop
             pavucontrol
@@ -132,10 +137,10 @@ let
             sublime4-dev
 
             # PHP Quality Tools
-            php83                # host PHP CLI: PhpStorm interpreter + runs project-local vendor/bin tools
-            phpPackages.php-codesniffer # phpcs + phpcbf
-            phpPackages.php-cs-fixer    # php-cs-fixer
-            phpstan               # static analysis
+            php83
+            phpPackages.php-codesniffer
+            phpPackages.php-cs-fixer
+            phpstan
 
             # Android
             android-tools
@@ -207,6 +212,7 @@ let
             microsoft-edge
             mullvad-browser
             proton-vpn
+            protonmail-bridge-gui
             tor-browser
         ];
 
@@ -216,7 +222,7 @@ let
 
         utilities = with pkgs; [
             fuzzel
-            hyprpicker # `hp` colour picker (with fuzzel + wl-copy)
+            hyprpicker
             libnotify
             p7zip-rar
             pandoc
