@@ -24,6 +24,9 @@ let
         # mail reading asks first; needs protonmail-bridge-gui for mail.
         proton-lumo    = pkgs.callPackage ../packages/proton-lumo {};
         #sddm-persev    = pkgs.callPackage ../packages/sddm-perseverance {};
+        # Desktop widget: one Spotify playlist + playback controls for the
+        # Spotify app (2026-12-18, workshop/spotify-playlist).
+        spotify-playlist = pkgs.callPackage ../packages/spotify-playlist {};
         stage-manager  = pkgs.callPackage ../packages/stage-manager {};
         standardnotes  = pkgs.callPackage ../packages/standardnotes {};
         strawberry     = pkgs.callPackage ../packages/strawberry-master {};
@@ -104,6 +107,9 @@ let
             pavucontrol
             realesrgan-ncnn-vulkan # Vulkan upscaler (`enlarge` shell function)
             shotcut
+            # Spotify desktop app (free account, 2026-12-18): the player the
+            # spotify-playlist widget drives over MPRIS.
+            spotify
             vorbis-tools
             vulkan-tools
             wayland-utils

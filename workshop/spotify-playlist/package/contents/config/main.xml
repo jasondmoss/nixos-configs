@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<kcfg xmlns="http://www.kde.org/standards/kcfg/1.0"
+      xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+      xsi:schemaLocation="http://www.kde.org/standards/kcfg/1.0
+      http://www.kde.org/standards/kcfg/1.0/kcfg.xsd" >
+    <kcfgfile name=""/>
+
+    <group name="General">
+        <!-- A playlist link (open.spotify.com/playlist/…), a spotify:playlist: URI or the bare ID -->
+        <entry name="playlistUrl" type="String">
+            <default>https://open.spotify.com/playlist/2F6hsnEjrhIwfxFzRL9w6L</default>
+        </entry>
+        <!-- How often the track list is fetched again -->
+        <entry name="refreshHours" type="Int">
+            <default>6</default>
+            <min>1</min>
+            <max>168</max>
+        </entry>
+        <!-- After a track started from the widget ends, open the next one from the playlist -->
+        <entry name="keepInPlaylist" type="Bool">
+            <default>true</default>
+        </entry>
+        <!-- Not on the settings page: the widget was walking Spotify through the playlist,
+             so it carries on after plasmashell restarts -->
+        <entry name="followingPlaylist" type="Bool">
+            <default>false</default>
+        </entry>
+    </group>
+</kcfg>
