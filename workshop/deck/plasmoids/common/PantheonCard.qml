@@ -10,6 +10,7 @@ pragma ComponentBehavior: Bound
 
 import QtQuick
 import QtQuick.Layouts
+import QtQuick.Templates as T
 import org.kde.plasma.plasmoid
 import org.kde.plasma.core as PlasmaCore
 import org.kde.plasma.components as PlasmaComponents3
@@ -315,59 +316,72 @@ Item {
             visible: root.hasData && root.workflows.length > 0
         }
 
-        PlasmaComponents3.ScrollView {
+        // Not in a ScrollView: Qt Quick Controls panes accept every mouse button,
+        // so a right-click over the list never reached the desktop's context menu.
+        ListView {
+            id: workflowView
             Layout.fillWidth: true
             Layout.fillHeight: true
             visible: root.hasData && root.workflows.length > 0
+            model: root.workflows
+            clip: true
+            spacing: 2
+            // Rows end where the scrollbar begins, as they did in the ScrollView.
+            readonly property real rowWidth: width - (workflowBar.visible ? workflowBar.width : 0)
 
-            ListView {
-                model: root.workflows
-                clip: true
-                spacing: 2
+            T.ScrollBar.vertical: PlasmaComponents3.ScrollBar {
+                id: workflowBar
+            }
 
-                delegate: RowLayout {
-                    id: wfRow
-                    required property var modelData
-                    width: ListView.view.width
-                    spacing: Kirigami.Units.smallSpacing
+            // The ScrollView's wheel step: wheelScrollLines × 20 px per notch.
+            Kirigami.WheelHandler {
+                target: workflowView
+                verticalStepSize: Application.styleHints.wheelScrollLines * 20
+                horizontalStepSize: Application.styleHints.wheelScrollLines * 20
+            }
 
-                    StatusDot {
-                        status: wfRow.modelData.status
-                        implicitWidth: 8
-                        implicitHeight: 8
+            delegate: RowLayout {
+                id: wfRow
+                required property var modelData
+                width: workflowView.rowWidth
+                spacing: Kirigami.Units.smallSpacing
+
+                StatusDot {
+                    status: wfRow.modelData.status
+                    implicitWidth: 8
+                    implicitHeight: 8
+                }
+
+                PlasmaComponents3.Label {
+                    Layout.fillWidth: true
+                    text: wfRow.modelData.workflow || ""
+                    font: Kirigami.Theme.smallFont
+                    elide: Text.ElideRight
+                }
+
+                Pill {
+                    visible: !!wfRow.modelData.env
+                    text: wfRow.modelData.env || ""
+                    small: true
+                }
+
+                PlasmaComponents3.Label {
+                    // "jmoss@example.com" → "jmoss"; "Pantheon" / "CI Bot" stay as they are.
+                    text: String(wfRow.modelData.user || "").replace(/@.*$/, "")
+                    font: Kirigami.Theme.smallFont
+                    color: Kirigami.Theme.disabledTextColor
+                    elide: Text.ElideRight
+                    Layout.maximumWidth: root.width * 0.25
+                }
+
+                PlasmaComponents3.Label {
+                    text: {
+                        const when = Utils.relTime(wfRow.modelData.finished_at || wfRow.modelData.started_at, root.now);
+                        const took = wfRow.modelData.time && wfRow.modelData.time !== "0s" ? wfRow.modelData.time : "";
+                        return [when, took].filter(Boolean).join(" · ");
                     }
-
-                    PlasmaComponents3.Label {
-                        Layout.fillWidth: true
-                        text: wfRow.modelData.workflow || ""
-                        font: Kirigami.Theme.smallFont
-                        elide: Text.ElideRight
-                    }
-
-                    Pill {
-                        visible: !!wfRow.modelData.env
-                        text: wfRow.modelData.env || ""
-                        small: true
-                    }
-
-                    PlasmaComponents3.Label {
-                        // "jmoss@example.com" → "jmoss"; "Pantheon" / "CI Bot" stay as they are.
-                        text: String(wfRow.modelData.user || "").replace(/@.*$/, "")
-                        font: Kirigami.Theme.smallFont
-                        color: Kirigami.Theme.disabledTextColor
-                        elide: Text.ElideRight
-                        Layout.maximumWidth: root.width * 0.25
-                    }
-
-                    PlasmaComponents3.Label {
-                        text: {
-                            const when = Utils.relTime(wfRow.modelData.finished_at || wfRow.modelData.started_at, root.now);
-                            const took = wfRow.modelData.time && wfRow.modelData.time !== "0s" ? wfRow.modelData.time : "";
-                            return [when, took].filter(Boolean).join(" · ");
-                        }
-                        font: Kirigami.Theme.smallFont
-                        color: Kirigami.Theme.disabledTextColor
-                    }
+                    font: Kirigami.Theme.smallFont
+                    color: Kirigami.Theme.disabledTextColor
                 }
             }
         }

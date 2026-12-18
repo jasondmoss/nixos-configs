@@ -10,6 +10,7 @@ pragma ComponentBehavior: Bound
 
 import QtQuick
 import QtQuick.Layouts
+import QtQuick.Templates as T
 import org.kde.plasma.plasmoid
 import org.kde.plasma.core as PlasmaCore
 import org.kde.plasma.components as PlasmaComponents3
@@ -272,48 +273,60 @@ Item {
             }
         }
 
-        PlasmaComponents3.ScrollView {
+        // Not in a ScrollView: Qt Quick Controls panes accept every mouse button,
+        // so a right-click over the log never reached the desktop's context menu.
+        ListView {
+            id: logView
             Layout.fillWidth: true
             Layout.fillHeight: true
             visible: client.online && !root.noProject
+            model: lines
+            clip: true
+            spacing: 0
+            boundsBehavior: Flickable.StopAtBounds
+            // Lines end where the scrollbar begins, as they did in the ScrollView.
+            readonly property real rowWidth: width - (logBar.visible ? logBar.width : 0)
 
-            ListView {
-                id: logView
-                model: lines
-                clip: true
-                spacing: 0
-                boundsBehavior: Flickable.StopAtBounds
+            T.ScrollBar.vertical: PlasmaComponents3.ScrollBar {
+                id: logBar
+            }
 
-                delegate: Text {
-                    required property string html
-                    width: ListView.view.width
-                    text: html
-                    textFormat: Text.RichText
-                    wrapMode: root.wrapLines ? Text.WrapAnywhere : Text.NoWrap
-                    font.family: Kirigami.Theme.fixedWidthFont.family
-                    font.pixelSize: root.fontSize
-                    color: Kirigami.Theme.textColor
+            // The ScrollView's wheel step: wheelScrollLines × 20 px per notch.
+            Kirigami.WheelHandler {
+                target: logView
+                verticalStepSize: Application.styleHints.wheelScrollLines * 20
+                horizontalStepSize: Application.styleHints.wheelScrollLines * 20
+            }
+
+            delegate: Text {
+                required property string html
+                width: logView.rowWidth
+                text: html
+                textFormat: Text.RichText
+                wrapMode: root.wrapLines ? Text.WrapAnywhere : Text.NoWrap
+                font.family: Kirigami.Theme.fixedWidthFont.family
+                font.pixelSize: root.fontSize
+                color: Kirigami.Theme.textColor
+            }
+
+            // Kirigami's WheelHandler and the scrollbar set contentY directly;
+            // neither emits movementEnded.
+            onContentYChanged: {
+                if (!root.pinning) {
+                    root.autoScroll = contentY + height >= originY + contentHeight - 2;
                 }
+            }
+            // Re-pin when the view resizes (error excerpt, Follow button,
+            // rewrapped lines) or comes back from a hidden Deck tab.
+            onHeightChanged: Qt.callLater(root.stickToEnd)
+            onContentHeightChanged: Qt.callLater(root.stickToEnd)
+            onVisibleChanged: Qt.callLater(root.stickToEnd)
 
-                // Plasma's ScrollView scrolls through Kirigami's WheelHandler and the
-                // scrollbar sets contentY directly; neither emits movementEnded.
-                onContentYChanged: {
-                    if (!root.pinning) {
-                        root.autoScroll = contentY + height >= originY + contentHeight - 2;
-                    }
-                }
-                // Re-pin when the view resizes (error excerpt, Follow button,
-                // rewrapped lines) or comes back from a hidden Deck tab.
-                onHeightChanged: Qt.callLater(root.stickToEnd)
-                onContentHeightChanged: Qt.callLater(root.stickToEnd)
-                onVisibleChanged: Qt.callLater(root.stickToEnd)
-
-                PlasmaComponents3.Label {
-                    anchors.centerIn: parent
-                    visible: lines.count === 0
-                    text: root.running ? i18n("Waiting for output…") : i18n("No output yet")
-                    color: Kirigami.Theme.disabledTextColor
-                }
+            PlasmaComponents3.Label {
+                anchors.centerIn: parent
+                visible: lines.count === 0
+                text: root.running ? i18n("Waiting for output…") : i18n("No output yet")
+                color: Kirigami.Theme.disabledTextColor
             }
         }
 

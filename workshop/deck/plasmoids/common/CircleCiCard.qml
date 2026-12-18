@@ -9,6 +9,7 @@ pragma ComponentBehavior: Bound
 
 import QtQuick
 import QtQuick.Layouts
+import QtQuick.Templates as T
 import org.kde.plasma.plasmoid
 import org.kde.plasma.core as PlasmaCore
 import org.kde.plasma.components as PlasmaComponents3
@@ -137,163 +138,175 @@ Item {
             wrapMode: Text.WordWrap
         }
 
-        PlasmaComponents3.ScrollView {
+        // Not in a ScrollView: Qt Quick Controls panes accept every mouse button,
+        // so a right-click over the list never reached the desktop's context menu.
+        ListView {
+            id: pipelineView
             Layout.fillWidth: true
             Layout.fillHeight: true
             visible: !root.offWork && root.configured && root.pipelines.length > 0
+            model: root.pipelines
+            clip: true
+            spacing: Kirigami.Units.smallSpacing
+            // Rows end where the scrollbar begins, as they did in the ScrollView.
+            readonly property real rowWidth: width - (pipelineBar.visible ? pipelineBar.width : 0)
 
-            ListView {
-                id: pipelineView
-                model: root.pipelines
-                clip: true
-                spacing: Kirigami.Units.smallSpacing
+            T.ScrollBar.vertical: PlasmaComponents3.ScrollBar {
+                id: pipelineBar
+            }
 
-                delegate: Item {
-                    id: row
-                    required property var modelData
-                    readonly property var p: modelData
-                    width: ListView.view.width
-                    height: rowLayout.implicitHeight + Kirigami.Units.smallSpacing * 2
+            // The ScrollView's wheel step: wheelScrollLines × 20 px per notch.
+            Kirigami.WheelHandler {
+                target: pipelineView
+                verticalStepSize: Application.styleHints.wheelScrollLines * 20
+                horizontalStepSize: Application.styleHints.wheelScrollLines * 20
+            }
 
-                    Rectangle {
-                        anchors.fill: parent
-                        radius: 4
-                        color: Kirigami.Theme.highlightColor
-                        opacity: rowMouse.containsMouse ? 0.18 : 0.06
-                    }
+            delegate: Item {
+                id: row
+                required property var modelData
+                readonly property var p: modelData
+                width: pipelineView.rowWidth
+                height: rowLayout.implicitHeight + Kirigami.Units.smallSpacing * 2
 
-                    Rectangle {
-                        // Status stripe
-                        anchors.left: parent.left
-                        anchors.top: parent.top
-                        anchors.bottom: parent.bottom
-                        anchors.margins: 1
-                        width: 3
-                        radius: 2
-                        color: Utils.statusColor(row.p.status)
-                    }
+                Rectangle {
+                    anchors.fill: parent
+                    radius: 4
+                    color: Kirigami.Theme.highlightColor
+                    opacity: rowMouse.containsMouse ? 0.18 : 0.06
+                }
 
-                    MouseArea {
-                        id: rowMouse
-                        anchors.fill: parent
-                        hoverEnabled: true
-                        cursorShape: Qt.PointingHandCursor
-                        onClicked: Qt.openUrlExternally(row.p.url)
-                    }
+                Rectangle {
+                    // Status stripe
+                    anchors.left: parent.left
+                    anchors.top: parent.top
+                    anchors.bottom: parent.bottom
+                    anchors.margins: 1
+                    width: 3
+                    radius: 2
+                    color: Utils.statusColor(row.p.status)
+                }
 
-                    ColumnLayout {
-                        id: rowLayout
-                        anchors.left: parent.left
-                        anchors.right: parent.right
-                        anchors.verticalCenter: parent.verticalCenter
-                        anchors.leftMargin: Kirigami.Units.smallSpacing * 2 + 3
-                        anchors.rightMargin: Kirigami.Units.smallSpacing
-                        spacing: 2
+                MouseArea {
+                    id: rowMouse
+                    anchors.fill: parent
+                    hoverEnabled: true
+                    cursorShape: Qt.PointingHandCursor
+                    onClicked: Qt.openUrlExternally(row.p.url)
+                }
 
-                        RowLayout {
-                            Layout.fillWidth: true
-                            spacing: Kirigami.Units.smallSpacing
+                ColumnLayout {
+                    id: rowLayout
+                    anchors.left: parent.left
+                    anchors.right: parent.right
+                    anchors.verticalCenter: parent.verticalCenter
+                    anchors.leftMargin: Kirigami.Units.smallSpacing * 2 + 3
+                    anchors.rightMargin: Kirigami.Units.smallSpacing
+                    spacing: 2
 
-                            StatusDot {
-                                status: row.p.status
-                                implicitWidth: 9
-                                implicitHeight: 9
-                            }
+                    RowLayout {
+                        Layout.fillWidth: true
+                        spacing: Kirigami.Units.smallSpacing
 
-                            PlasmaComponents3.Label {
-                                text: row.p.repo
-                                font.weight: Font.Bold
-                                elide: Text.ElideRight
-                                Layout.maximumWidth: row.width * 0.45
-                            }
-
-                            PlasmaComponents3.Label {
-                                text: "#" + row.p.number
-                                color: Kirigami.Theme.disabledTextColor
-                                font: Kirigami.Theme.smallFont
-                            }
-
-                            Pill {
-                                visible: !!(row.p.branch || row.p.tag)
-                                text: row.p.branch || row.p.tag || ""
-                                small: true
-                                Layout.maximumWidth: row.width * 0.3
-                            }
-
-                            Item { Layout.fillWidth: true }
-
-                            PlasmaComponents3.Label {
-                                text: Utils.relTime(row.p.created, root.now)
-                                font: Kirigami.Theme.smallFont
-                                color: Kirigami.Theme.disabledTextColor
-                            }
+                        StatusDot {
+                            status: row.p.status
+                            implicitWidth: 9
+                            implicitHeight: 9
                         }
 
                         PlasmaComponents3.Label {
-                            Layout.fillWidth: true
-                            visible: root.showSubject && !!(row.p.subject || row.p.actor)
-                            text: (row.p.subject || "") + (row.p.actor ? "  <font color=\"" + Kirigami.Theme.disabledTextColor + "\">· " + row.p.actor + "</font>" : "")
-                            textFormat: Text.StyledText
-                            font: Kirigami.Theme.smallFont
+                            text: row.p.repo
+                            font.weight: Font.Bold
                             elide: Text.ElideRight
+                            Layout.maximumWidth: row.width * 0.45
                         }
 
-                        Flow {
-                            Layout.fillWidth: true
-                            spacing: Kirigami.Units.smallSpacing
+                        PlasmaComponents3.Label {
+                            text: "#" + row.p.number
+                            color: Kirigami.Theme.disabledTextColor
+                            font: Kirigami.Theme.smallFont
+                        }
 
-                            Repeater {
-                                model: row.p.workflows || []
-                                delegate: Pill {
-                                    id: wfPill
-                                    required property var modelData
-                                    text: modelData.name + " · " + Utils.titleCase(modelData.status)
-                                        + (modelData.duration ? " · " + Utils.duration(modelData.duration) : "")
-                                    tint: Utils.statusColor(modelData.status)
-                                    small: true
+                        Pill {
+                            visible: !!(row.p.branch || row.p.tag)
+                            text: row.p.branch || row.p.tag || ""
+                            small: true
+                            Layout.maximumWidth: row.width * 0.3
+                        }
 
-                                    MouseArea {
-                                        anchors.fill: parent
-                                        cursorShape: Qt.PointingHandCursor
-                                        onClicked: Qt.openUrlExternally(wfPill.modelData.url)
-                                    }
+                        Item { Layout.fillWidth: true }
+
+                        PlasmaComponents3.Label {
+                            text: Utils.relTime(row.p.created, root.now)
+                            font: Kirigami.Theme.smallFont
+                            color: Kirigami.Theme.disabledTextColor
+                        }
+                    }
+
+                    PlasmaComponents3.Label {
+                        Layout.fillWidth: true
+                        visible: root.showSubject && !!(row.p.subject || row.p.actor)
+                        text: (row.p.subject || "") + (row.p.actor ? "  <font color=\"" + Kirigami.Theme.disabledTextColor + "\">· " + row.p.actor + "</font>" : "")
+                        textFormat: Text.StyledText
+                        font: Kirigami.Theme.smallFont
+                        elide: Text.ElideRight
+                    }
+
+                    Flow {
+                        Layout.fillWidth: true
+                        spacing: Kirigami.Units.smallSpacing
+
+                        Repeater {
+                            model: row.p.workflows || []
+                            delegate: Pill {
+                                id: wfPill
+                                required property var modelData
+                                text: modelData.name + " · " + Utils.titleCase(modelData.status)
+                                    + (modelData.duration ? " · " + Utils.duration(modelData.duration) : "")
+                                tint: Utils.statusColor(modelData.status)
+                                small: true
+
+                                MouseArea {
+                                    anchors.fill: parent
+                                    cursorShape: Qt.PointingHandCursor
+                                    onClicked: Qt.openUrlExternally(wfPill.modelData.url)
                                 }
                             }
                         }
+                    }
 
-                        // Jobs of workflows that need a look.
-                        Flow {
-                            Layout.fillWidth: true
-                            spacing: Kirigami.Units.smallSpacing
-                            visible: root.showJobs && jobRepeater.count > 0
+                    // Jobs of workflows that need a look.
+                    Flow {
+                        Layout.fillWidth: true
+                        spacing: Kirigami.Units.smallSpacing
+                        visible: root.showJobs && jobRepeater.count > 0
 
-                            Repeater {
-                                id: jobRepeater
-                                model: {
-                                    if (!root.showJobs) return [];
-                                    const jobs = [];
-                                    for (const wf of row.p.workflows || []) {
-                                        if (wf.status === "success") continue;
-                                        for (const job of wf.jobs || []) {
-                                            jobs.push(job);
-                                        }
+                        Repeater {
+                            id: jobRepeater
+                            model: {
+                                if (!root.showJobs) return [];
+                                const jobs = [];
+                                for (const wf of row.p.workflows || []) {
+                                    if (wf.status === "success") continue;
+                                    for (const job of wf.jobs || []) {
+                                        jobs.push(job);
                                     }
-                                    return jobs;
                                 }
-                                delegate: PlasmaComponents3.Label {
-                                    id: jobLabel
-                                    required property var modelData
-                                    text: "↳ " + modelData.name + " · " + Utils.titleCase(modelData.status)
-                                        + (modelData.duration ? " · " + Utils.duration(modelData.duration) : "")
-                                    font: Kirigami.Theme.smallFont
-                                    color: Utils.statusColor(modelData.status)
+                                return jobs;
+                            }
+                            delegate: PlasmaComponents3.Label {
+                                id: jobLabel
+                                required property var modelData
+                                text: "↳ " + modelData.name + " · " + Utils.titleCase(modelData.status)
+                                    + (modelData.duration ? " · " + Utils.duration(modelData.duration) : "")
+                                font: Kirigami.Theme.smallFont
+                                color: Utils.statusColor(modelData.status)
 
-                                    MouseArea {
-                                        anchors.fill: parent
-                                        enabled: !!jobLabel.modelData.url
-                                        cursorShape: Qt.PointingHandCursor
-                                        onClicked: Qt.openUrlExternally(jobLabel.modelData.url)
-                                    }
+                                MouseArea {
+                                    anchors.fill: parent
+                                    enabled: !!jobLabel.modelData.url
+                                    cursorShape: Qt.PointingHandCursor
+                                    onClicked: Qt.openUrlExternally(jobLabel.modelData.url)
                                 }
                             }
                         }

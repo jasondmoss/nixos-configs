@@ -10,6 +10,7 @@ pragma ComponentBehavior: Bound
 
 import QtQuick
 import QtQuick.Layouts
+import QtQuick.Templates as T
 import org.kde.plasma.plasmoid
 import org.kde.plasma.core as PlasmaCore
 import org.kde.plasma.components as PlasmaComponents3
@@ -343,79 +344,91 @@ Item {
             elide: Text.ElideRight
         }
 
-        PlasmaComponents3.ScrollView {
+        // Not in a ScrollView: Qt Quick Controls panes accept every mouse button,
+        // so a right-click over the list never reached the desktop's context menu.
+        ListView {
+            id: fileView
             Layout.fillWidth: true
             Layout.fillHeight: true
             visible: root.ready && root.fileList.length > 0
+            model: root.fileList
+            clip: true
+            spacing: 1
+            // Rows end where the scrollbar begins, as they did in the ScrollView.
+            readonly property real rowWidth: width - (fileBar.visible ? fileBar.width : 0)
 
-            ListView {
-                id: fileView
-                model: root.fileList
-                clip: true
-                spacing: 1
+            T.ScrollBar.vertical: PlasmaComponents3.ScrollBar {
+                id: fileBar
+            }
 
-                delegate: Item {
-                    id: fileRow
-                    required property var modelData
-                    width: ListView.view.width
-                    height: fileLayout.implicitHeight + Kirigami.Units.smallSpacing
+            // The ScrollView's wheel step: wheelScrollLines × 20 px per notch.
+            Kirigami.WheelHandler {
+                target: fileView
+                verticalStepSize: Application.styleHints.wheelScrollLines * 20
+                horizontalStepSize: Application.styleHints.wheelScrollLines * 20
+            }
 
-                    Rectangle {
-                        anchors.fill: parent
-                        radius: 3
-                        color: Kirigami.Theme.highlightColor
-                        opacity: fileMouse.containsMouse ? 0.25 : 0
-                    }
+            delegate: Item {
+                id: fileRow
+                required property var modelData
+                width: fileView.rowWidth
+                height: fileLayout.implicitHeight + Kirigami.Units.smallSpacing
 
-                    RowLayout {
-                        id: fileLayout
-                        anchors.left: parent.left
-                        anchors.right: parent.right
-                        anchors.verticalCenter: parent.verticalCenter
-                        anchors.leftMargin: Kirigami.Units.smallSpacing
-                        anchors.rightMargin: Kirigami.Units.smallSpacing
-                        spacing: Kirigami.Units.smallSpacing
-
-                        Pill {
-                            text: fileRow.modelData.status
-                            tint: root.bucketColor(fileRow.modelData.bucket)
-                            small: true
-                            Layout.preferredWidth: Kirigami.Units.gridUnit * 1.6
-                        }
-
-                        PlasmaComponents3.Label {
-                            Layout.fillWidth: true
-                            text: {
-                                const dir = Utils.dirname(fileRow.modelData.path);
-                                const base = Utils.basename(fileRow.modelData.path);
-                                const dim = Kirigami.Theme.disabledTextColor;
-                                return (dir ? "<font color=\"" + dim + "\">" + dir + "/</font>" : "") + base;
-                            }
-                            textFormat: Text.StyledText
-                            elide: Text.ElideMiddle
-                            font: Kirigami.Theme.smallFont
-                        }
-
-                        PlasmaComponents3.Label {
-                            text: fileRow.modelData.label
-                            font: Kirigami.Theme.smallFont
-                            color: Kirigami.Theme.disabledTextColor
-                            visible: fileRow.width > Kirigami.Units.gridUnit * 20
-                        }
-                    }
-
-                    MouseArea {
-                        id: fileMouse
-                        anchors.fill: parent
-                        hoverEnabled: true
-                        cursorShape: Qt.PointingHandCursor
-                        onClicked: root.openInIde(root.git.root + "/" + fileRow.modelData.path)
-                    }
-
-                    PlasmaComponents3.ToolTip.text: i18n("Open in PhpStorm")
-                    PlasmaComponents3.ToolTip.visible: fileMouse.containsMouse
-                    PlasmaComponents3.ToolTip.delay: Kirigami.Units.toolTipDelay
+                Rectangle {
+                    anchors.fill: parent
+                    radius: 3
+                    color: Kirigami.Theme.highlightColor
+                    opacity: fileMouse.containsMouse ? 0.25 : 0
                 }
+
+                RowLayout {
+                    id: fileLayout
+                    anchors.left: parent.left
+                    anchors.right: parent.right
+                    anchors.verticalCenter: parent.verticalCenter
+                    anchors.leftMargin: Kirigami.Units.smallSpacing
+                    anchors.rightMargin: Kirigami.Units.smallSpacing
+                    spacing: Kirigami.Units.smallSpacing
+
+                    Pill {
+                        text: fileRow.modelData.status
+                        tint: root.bucketColor(fileRow.modelData.bucket)
+                        small: true
+                        Layout.preferredWidth: Kirigami.Units.gridUnit * 1.6
+                    }
+
+                    PlasmaComponents3.Label {
+                        Layout.fillWidth: true
+                        text: {
+                            const dir = Utils.dirname(fileRow.modelData.path);
+                            const base = Utils.basename(fileRow.modelData.path);
+                            const dim = Kirigami.Theme.disabledTextColor;
+                            return (dir ? "<font color=\"" + dim + "\">" + dir + "/</font>" : "") + base;
+                        }
+                        textFormat: Text.StyledText
+                        elide: Text.ElideMiddle
+                        font: Kirigami.Theme.smallFont
+                    }
+
+                    PlasmaComponents3.Label {
+                        text: fileRow.modelData.label
+                        font: Kirigami.Theme.smallFont
+                        color: Kirigami.Theme.disabledTextColor
+                        visible: fileRow.width > Kirigami.Units.gridUnit * 20
+                    }
+                }
+
+                MouseArea {
+                    id: fileMouse
+                    anchors.fill: parent
+                    hoverEnabled: true
+                    cursorShape: Qt.PointingHandCursor
+                    onClicked: root.openInIde(root.git.root + "/" + fileRow.modelData.path)
+                }
+
+                PlasmaComponents3.ToolTip.text: i18n("Open in PhpStorm")
+                PlasmaComponents3.ToolTip.visible: fileMouse.containsMouse
+                PlasmaComponents3.ToolTip.delay: Kirigami.Units.toolTipDelay
             }
         }
 
