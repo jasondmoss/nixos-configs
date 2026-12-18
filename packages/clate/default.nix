@@ -1,6 +1,6 @@
 {
-    steam, makeDesktopItem, writeShellScriptBin, symlinkJoin,
-    libxcb-wm, libxcb-util, libxcb-image, libxcb-keysyms, libxcb-render-util,
+    lib, fetchurl, steam, makeDesktopItem, writeShellScriptBin, symlinkJoin, libxcb-wm,
+    libxcb-util, libxcb-image, libxcb-keysyms, libxcb-render-util,
     libxcb-cursor, libsecret,
 }:
 
@@ -9,10 +9,19 @@
 #-- Not packaged from source: Qt ships a prebuilt, account-gated offline
 #-- installer (clate-<ver>-linux-x86_64.run from qt.io/design/clate) that needs
 #-- a Qt Account browser sign-in and an evaluation-agreement acceptance, so
-#-- the app itself lives where that installer puts it —
-#-- ~/.config/ClateBeta<NN>/Tools/Clate (0.6.0 → ClateBeta06) — and this
-#-- package is only the launcher around it. Run the installer the same way:
-#--     clate-installer ~/Downloads/clate-<ver>-linux-x86_64.run
+#-- the app itself lives where that installer puts it — ClateBeta<NN>/Tools/Clate
+#-- under ~/.config (0.6.0 → ClateBeta06) or, the 0.7.0 installer's default,
+#-- under ~ (ClateBeta07) — and this package is only the launcher around it.
+#--
+#-- The installer itself is pinned: manifest.json (refreshed by update.sh, so
+#-- nxup picks up new betas) names the .run that `clate-installer` runs when
+#-- given no argument. The download is public; the sign-in and agreement
+#-- happen inside the installer, so installing a new beta stays a manual
+#-- step after the rebuild:
+#--     clate-installer            # pinned beta (manifest.json)
+#--     clate-installer <file.run> # any other installer
+#-- Fetched with `executable = true` so it can run from the store: the hash
+#-- is a NAR hash (update.sh prefetches with --executable to match).
 #--
 #-- Runtime: a steam-run FHS env. Both the installer (static Qt, xcb only) and
 #-- the app (bundled Qt 6.12 incl. the wayland platform plugin) expect FHS
@@ -34,6 +43,14 @@
 #--     bundled xdgdesktopportal theme instead (KDE file dialogs via portal).
 
 let
+    manifest = lib.importJSON ./manifest.json;
+
+    pinnedInstaller = fetchurl {
+        url = "https://www.qt.io/hubfs/Clate/${manifest.filename}";
+        inherit (manifest) hash;
+        executable = true;
+    };
+
     fhs = (steam.override {
         extraPkgs = _: [
             libxcb-wm libxcb-util libxcb-image libxcb-keysyms
@@ -42,35 +59,46 @@ let
     }).run;
 
     scrub = ''
-        unset QML_DISABLE_DISK_CACHE QT_PLUGIN_PATH QML2_IMPORT_PATH \
-              QML_IMPORT_PATH NIXPKGS_QT6_QML_IMPORT_PATH
-        export QT_QPA_PLATFORMTHEME=xdgdesktopportal
+unset QML_DISABLE_DISK_CACHE QT_PLUGIN_PATH QML2_IMPORT_PATH \
+      QML_IMPORT_PATH NIXPKGS_QT6_QML_IMPORT_PATH
+export QT_QPA_PLATFORMTHEME=xdgdesktopportal
     '';
 
     launcher = writeShellScriptBin "clate" ''
-        root="''${CLATE_HOME:-}"
-        if [ -z "$root" ]; then
-            # Each beta installs to its own ClateBeta<NN>; the glob sorts
-            # lexically, so the newest zero-padded beta comes last.
-            shopt -s nullglob
-            installs=("$HOME"/.config/ClateBeta*/Tools/Clate)
-            [ ''${#installs[@]} -gt 0 ] && root="''${installs[-1]}"
+root="''${CLATE_HOME:-}"
+if [ -z "$root" ]; then
+    # Each beta installs to its own ClateBeta<NN>: 0.6.0 sits in ~/.config,
+    # 0.7.0's installer defaults to ~ itself. Take the highest beta number
+    # across both (10# keeps 08/09 from parsing as octal).
+    shopt -s nullglob
+    best=-1
+    for dir in "$HOME"/ClateBeta*/Tools/Clate "$HOME"/.config/ClateBeta*/Tools/Clate; do
+        n="''${dir%/Tools/Clate}"
+        n="''${n##*/ClateBeta}"
+        [[ "$n" =~ ^[0-9]+$ ]] || continue
+        if (( 10#$n > best )); then
+            best=$(( 10#$n ))
+            root="$dir"
         fi
-        if [ ! -x "$root/bin/clate.sh" ]; then
-            echo "clate: no install under ~/.config/ClateBeta*/Tools/Clate (set CLATE_HOME)" >&2
-            exit 1
-        fi
-        ${scrub}
-        exec ${fhs}/bin/steam-run "$root/bin/clate.sh" "$@"
+    done
+fi
+if [ ! -x "$root/bin/clate.sh" ]; then
+    echo "clate: no install under ~/ClateBeta*/Tools/Clate or ~/.config/ClateBeta*/Tools/Clate (set CLATE_HOME)" >&2
+    exit 1
+fi
+${scrub}
+exec ${fhs}/bin/steam-run "$root/bin/clate.sh" "$@"
     '';
 
     installer = writeShellScriptBin "clate-installer" ''
-        if [ ! -f "''${1:-}" ]; then
-            echo "usage: clate-installer <clate-<ver>-linux-x86_64.run>" >&2
-            exit 1
-        fi
-        ${scrub}
-        exec ${fhs}/bin/steam-run "$(realpath "$1")" "''${@:2}"
+run="''${1:-${pinnedInstaller}}"
+if [ ! -f "$run" ]; then
+    echo "usage: clate-installer [clate-<ver>-linux-x86_64.run]" >&2
+    echo "       (no argument: the pinned ${manifest.version} installer)" >&2
+    exit 1
+fi
+${scrub}
+exec ${fhs}/bin/steam-run "$(realpath "$run")" "''${@:2}"
     '';
 
     #-- Named after the app ID Clate registers with the portal; without a
@@ -88,7 +116,7 @@ let
         terminal = false;
     };
 in symlinkJoin {
-    name = "clate-launcher";
+    name = "clate-launcher-${manifest.version}";
     paths = [ launcher installer desktopItem ];
 }
 
