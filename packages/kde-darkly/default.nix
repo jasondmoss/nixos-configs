@@ -37,6 +37,12 @@ stdenv.mkDerivation rec {
         "-DBUILD_TESTING=OFF"
         "-DKDE_INSTALL_USE_QT_SYS_PATHS=ON"
         "-DBUILD_QT5=OFF"
+        ## 0.6.0 (2026-12-19) adds a KWin effect, on by default, that only
+        ## draws windows Darkly's own decoration gives a floating title bar.
+        ## The decoration in use is Breeze NG, so it would load into KWin for
+        ## nothing. To build it: drop this flag and add kdePackages.kwin to
+        ## buildInputs (KWin effects must match the running KWin exactly).
+        "-DWITH_KWIN_EFFECT=OFF"
     ];
 
     meta = {
