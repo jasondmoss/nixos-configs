@@ -6,35 +6,33 @@ widget background, the stock edit handle, a settings page each.
 
 | Card | Plugin id | Shows |
 |---|---|---|
-| Deck | `org.jdmlabs.deck` | All four as two tabbed pairs in one widget: **Git \| Gulp** and **CircleCI \| Pantheon**. Each tab button carries a status dot summarising its pair; the chosen tab is remembered. Cards on the hidden tab pause their polling (except Git, which keeps reporting PhpStorm's windows, and CircleCI, so its dot stays current). |
+| Deck | `org.jdmlabs.deck` | Both cards side by side in one widget: **Git \| Gulp**. |
 | Git | `org.jdmlabs.deck.git` | Branch, upstream, ahead/behind, stashes, last commit, changed files (click → open in PhpStorm) of the project open in PhpStorm. Fetch + "open repository" buttons. For a project with a `.lando.yml`: a **lando** pill (up / off / 3/7 / starting… / failed; click opens the site) and a start/stop button. |
 | Gulp | `org.jdmlabs.deck.gulp` | The agent's own `gulp default` watcher for that project: state (watching / compiling / error / exited / running elsewhere), last compile, error excerpt, live coloured log. Start / stop / restart / clear. |
-| CircleCI | `org.jdmlabs.deck.circleci` | The pipelines *you* triggered across the organisation, with workflows and — for anything not green — jobs. Rows and chips open the browser. |
-| Pantheon | `org.jdmlabs.deck.pantheon` | Site, plan, environments (dev/test/live/multidev), connection mode, PHP/Drush, recent workflows, open site/admin/dashboard, clear caches (two clicks). Follows the site your latest pipeline deploys to, or the PhpStorm project, or a pinned site. |
+
+CircleCI and Pantheon cards existed until 2026-12-24 and were removed because
+they went unused; commit `ff86de2` is the last one with their source.
 
 ## How it fits together
 
 ```
-PhpStorm window caption ──TasksModel──▶ Git/Gulp card ──POST /project──▶ deck-agent ──▶ git status
+PhpStorm window caption ──TasksModel──▶ Git/Gulp card ──POST /project──▶ deck-agent ──▶ git status, docker ps (Lando)
 "CHI: Castle Hill Inn [~/Repository/…] – file.php"                          │           gulp default (child process)
-                                                                            │           CircleCI API v2 (mine=true)
-Cards poll GET /git /gulp?since= /circleci /pantheon  ◀─── 127.0.0.1:47657 ─┘           terminus site:info / env:list / workflow:list
+Cards poll GET /git and /gulp?since=  ◀─────────────────── 127.0.0.1:47657 ─┘
 ```
 
 * `agent/deck-agent.py` — one Python file, standard library only. Runs as the
   `deck-agent` user service (`packages/deck/default.nix`). `GET /` lists the
   endpoints; `GET /state` dumps everything; `deck-agent --print-config` shows
   the merged configuration.
-* `GET /work` — on/off the clock and the reason.
 * `plasmoids/<id>/` — one KPackage per widget. The card bodies are the
-  components `GitCard`, `GulpCard`, `CircleCiCard` and `PantheonCard` in
-  `plasmoids/common/`, next to the shared pieces (`DeckClient` polling,
-  `ProjectTracker`, `CardHeader`, `Pill`, `StatusDot`, `Offline`, `Utils.js`,
-  `icons/`); everything is symlinked into each package and dereferenced by
-  the Nix build. A card's configuration properties default to
-  `Plasmoid.configuration.<same name>`, which is what the four standalone
-  widgets rely on; the Deck widget binds them to its own keys
-  (`gitInterval`, `ciInterval`, `pantheonInterval`, …).
+  components `GitCard` and `GulpCard` in `plasmoids/common/`, next to the
+  shared pieces (`DeckClient` polling, `ProjectTracker`, `CardHeader`,
+  `Pill`, `StatusDot`, `Offline`, `Utils.js`); everything is symlinked into
+  each package and dereferenced by the Nix build. A card's configuration
+  properties default to `Plasmoid.configuration.<same name>`, which is what
+  the two standalone widgets rely on; the Deck widget binds them to its own
+  keys (`gitInterval`, …).
 
 The active project is the PhpStorm window that was focused last. PhpStorm's
 caption carries the project path in brackets, and Plasma's `TasksModel` gives
@@ -78,50 +76,22 @@ shows the job's last output lines; a failure stays red until the app reaches
 the wanted state anyway). `lando stop` first pauses a Gulp watcher running in
 the app's node container; the next start from the card resumes it.
 
-Repository → Pantheon site comes from the `.lando.yml` files under the
-configured project roots (`config.site`, `config.id`, plus `git remote
-get-url origin`).
+## No project open
 
-## Off the clock
+Both cards show a placeholder ("No project open") while PhpStorm has no
+project window at all; the cards report the full window list, and `GET /health`
+shows it under `ide`. The git poller slows to once a minute and stops fetching
+meanwhile; a running watcher is left alone (the card says so, with its Stop
+button). The widget settings can turn the placeholder off.
 
-The agent decides you are working when any PhpStorm window shows a project
-under one of the `project_roots` (every card reports the full window list).
-`work.processes` can add programs whose running also counts (empty by
-default). Otherwise the CircleCI and Pantheon cards show a placeholder
-("Off the clock") and the agent polls both services every `work.idle_interval`
-seconds instead of every minute or two. `GET /work` shows the verdict and why.
-Each of the two cards can opt out in its settings.
-
-The Git and Gulp cards sleep on a simpler rule: PhpStorm has no project window
-at all ("No project open"). A personal repository open in PhpStorm keeps them
-awake. The git poller slows to once a minute and stops fetching meanwhile; a
-running watcher is left alone (the card says so, with its Stop button).
-
-## Configuration and secrets
+## Configuration
 
 Defaults in `deck-agent.py` ← `services.deck.settings` (NixOS module, written
 to the store as JSON) ← `~/.config/deck/config.json`.
 
-`~/.config/deck/secrets.env` (never in this repository):
-
-```
-CIRCLE_TOKEN=…        # CircleCI personal API token (User settings → Personal API Tokens)
-TERMINUS_TOKEN=…      # Pantheon machine token (Account → Machine Tokens)
-```
-
-Values may also be `op://<vault>/<item>/<field>` references; the agent resolves
-them with the 1Password CLI when the app is unlocked and retries otherwise.
-The file is re-read when it changes.
-
-Terminus does not read `TERMINUS_TOKEN` for ordinary commands: the agent runs
-`terminus auth:login --machine-token=…` with it the first time terminus answers
-"not logged in", and the session lands in `~/.terminus` (so the `terminus` CLI
-is logged in too). Organisation labels come from `org:list`, PHP/Drush versions
-from `env:info` (dev/test/live only, cached half an hour).
-
 The systemd user unit has NixOS's minimal PATH; the wrapper appends
 `/run/wrappers/bin:/run/current-system/sw/bin` so node (the one PhpStorm uses),
-phpstorm, op and ssh are found.
+phpstorm and docker are found.
 
 ## After a rebuild
 

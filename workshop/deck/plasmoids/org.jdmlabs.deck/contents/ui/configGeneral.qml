@@ -9,7 +9,6 @@ Kirigami.FormLayout {
     property alias cfg_port: portSpin.value
     property alias cfg_trackPhpStorm: trackCheck.checked
     property alias cfg_idleWhenNoProject: noProjectCheck.checked
-    property alias cfg_idleWhenOffWork: offWorkCheck.checked
 
     QQC2.SpinBox {
         id: portSpin
@@ -34,14 +33,9 @@ Kirigami.FormLayout {
         text: i18n("Git and Gulp show a placeholder while no project is open")
     }
 
-    QQC2.CheckBox {
-        id: offWorkCheck
-        text: i18n("CircleCI and Pantheon show a placeholder while no work project is open")
-    }
-
     QQC2.Label {
         Kirigami.FormData.isSection: true
-        text: i18n("Tokens (CIRCLE_TOKEN, TERMINUS_TOKEN) live in ~/.config/deck/secrets.env; the watcher, work roots and polling cadence belong to the deck-agent service.")
+        text: i18n("The gulp watcher and the git fetch cadence belong to the deck-agent service.")
         wrapMode: Text.WordWrap
         Layout.fillWidth: true
         font: Kirigami.Theme.smallFont

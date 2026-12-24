@@ -1,5 +1,5 @@
 /*
-    Tests for the four Deck cards (plasmoids/common/*Card.qml), fed fake
+    Tests for the two Deck cards (plasmoids/common/*Card.qml), fed fake
     agent payloads instead of polling deck-agent.
 
     The desktop opens a widget's context menu only when a right-click falls
@@ -27,7 +27,7 @@ import "../plasmoids/common"
 Item {
     id: root
 
-    width: 1280
+    width: 640
     height: 480
 
     MouseArea {
@@ -66,36 +66,6 @@ Item {
             wrapLines: false
             maxLines: 500
             idleWhenNoProject: false
-            polling: false
-        }
-
-        CircleCiCard {
-            id: ciCard
-
-            width: 320
-            height: root.height
-            port: 9
-            interval: 30
-            trackPhpStorm: false
-            maxPipelines: 20
-            showJobs: true
-            showSubject: true
-            idleWhenOffWork: false
-            polling: false
-        }
-
-        PantheonCard {
-            id: pantheonCard
-
-            width: 320
-            height: root.height
-            port: 9
-            interval: 30
-            trackPhpStorm: false
-            follow: 0
-            pinnedSite: ""
-            maxWorkflows: 40
-            idleWhenOffWork: false
             polling: false
         }
     }
@@ -168,32 +138,6 @@ Item {
             };
         }
 
-        function ciPayload() {
-            const pipelines = [];
-            for (let i = 0; i < 20; i++) {
-                pipelines.push({
-                    repo: "site", number: 100 + i, branch: "main", status: "success", created: now - 60 * i,
-                    url: "", subject: "Commit " + i, actor: "me",
-                    workflows: [{ name: "build", status: "success", duration: 90, url: "", jobs: [] }],
-                });
-            }
-            return { configured: true, error: null, org: "gh/org", updated_at: now, running: 0, pipelines: pipelines };
-        }
-
-        function pantheonPayload() {
-            const workflows = [];
-            for (let i = 0; i < 40; i++) {
-                workflows.push({ workflow: "Deploy code", env: "dev", user: "Pantheon", status: "succeeded",
-                                 time: "12s", started_at: now - 3600 - i, finished_at: now - 3600 + 12 - i });
-            }
-            return {
-                configured: true, error: null, follow: "pipeline", source: { repo: "site" },
-                site: { label: "Site", name: "site", plan: "Basic", framework: "drupal" },
-                envs: [{ id: "dev", label: "Dev" }, { id: "test", label: "Test" }, { id: "live", label: "Live" }],
-                workflows: workflows,
-            };
-        }
-
         function rightClick(x, y) {
             containment.rightClicks = 0;
             mousePress(root, x, y, Qt.RightButton);
@@ -207,8 +151,6 @@ Item {
 
         function initTestCase() {
             feed(gitCard, gitPayload());
-            feed(ciCard, ciPayload());
-            feed(pantheonCard, pantheonPayload());
             const gulp = gulpPayload(1, 200);
             feed(gulpCard, gulp);
             gulpCard.ingest(gulp);
@@ -219,8 +161,6 @@ Item {
             return [
                 { tag: "git", card: gitCard },
                 { tag: "gulp", card: gulpCard },
-                { tag: "circleci", card: ciCard },
-                { tag: "pantheon", card: pantheonCard },
             ];
         }
 
@@ -252,16 +192,9 @@ Item {
             compare(rightClick(p.x, p.y), 1);
         }
 
-        function test_wheelScrollsList_data() {
-            return [
-                { tag: "git", card: gitCard },
-                { tag: "circleci", card: ciCard },
-                { tag: "pantheon", card: pantheonCard },
-            ];
-        }
-
-        function test_wheelScrollsList(data) {
-            const list = listOf(data.card);
+        // The Gulp list's wheel behaviour is covered by test_gulpTailFollow.
+        function test_wheelScrollsGitList() {
+            const list = listOf(gitCard);
             list.positionViewAtBeginning();
             const start = list.contentY;
             const p = centreOf(list);

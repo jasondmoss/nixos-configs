@@ -124,6 +124,7 @@ let
             ninja
             nodejs
             pkg-config
+            terminus # Pantheon CLI for the Origin deploy.sh; came with packages/deck until 2026-12-24
             yarn
 
             # Python — the declared env from the let block above

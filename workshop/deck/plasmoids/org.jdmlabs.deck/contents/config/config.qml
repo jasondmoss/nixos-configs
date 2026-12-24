@@ -12,9 +12,4 @@ ConfigModel {
         icon: "vcs-normal"
         source: "configProject.qml"
     }
-    ConfigCategory {
-        name: i18n("CircleCI & Pantheon")
-        icon: "network-server"
-        source: "configDeploy.qml"
-    }
 }

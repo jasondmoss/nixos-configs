@@ -27,13 +27,13 @@ Item {
     property bool showUntracked: Plasmoid.configuration.showUntracked
     property bool showPath: Plasmoid.configuration.showPath
     property bool idleWhenNoProject: Plasmoid.configuration.idleWhenNoProject
-    // Polling pauses while the card is hidden (a background tab of the Deck widget).
+    // Polling pauses while the card is hidden.
     property bool polling: root.visible
 
     readonly property var git: client.payload
     // PhpStorm has no project window at all (closed, or only the welcome screen).
     readonly property bool noProject: root.idleWhenNoProject && client.online
-        && git !== null && !!git.work && git.work.reported === true && git.work.windows === 0
+        && git !== null && !!git.ide && git.ide.reported === true && git.ide.windows === 0
     readonly property bool ready: client.online && git !== null && git.available === true && !root.noProject
     readonly property var project: git && git.project ? git.project : null
     readonly property string projectTitle: project ? (project.title || project.name || "") : ""

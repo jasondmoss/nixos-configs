@@ -11,6 +11,20 @@ let
         done
         exit 1
     '';
+
+    # Bridge connects to Proton as soon as it starts. Before the VPN is up that
+    # connection leaves through the NIC, dies when the tunnel takes over the
+    # routes, and mail sync hangs ~2.5 min until it times out. Wait up to 30 s
+    # for the default route to be the tunnel, then start Bridge either way.
+    bridgeAfterVpn = pkgs.writeShellScript "protonmail-bridge-after-vpn" ''
+        for _ in {1..60}; do
+            case "$(${pkgs.iproute2}/bin/ip -4 route get 1.1.1.1 2>/dev/null)" in
+                *" dev proton0 "*) break ;;
+            esac
+            sleep 0.5
+        done
+        exec protonmail-bridge-gui --no-window
+    '';
 in {
     services = {
         dbus.enable = true;
@@ -63,6 +77,16 @@ in {
             Name=Standard Notes
             Icon=standard-notes
             Exec=standardnotes --hidden
+        '';
+
+        # Not Bridge's own "Open on startup": that writes a store path to
+        # ~/.config/autostart. A file of this name there would hide this one.
+        "xdg/autostart/proton-bridge-gui.desktop".text = ''
+            [Desktop Entry]
+            Type=Application
+            Name=Proton Mail Bridge
+            Icon=protonmail-bridge-gui
+            Exec=${bridgeAfterVpn}
         '';
     };
 

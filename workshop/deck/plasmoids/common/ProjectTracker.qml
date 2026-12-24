@@ -58,8 +58,8 @@ Item {
 
     function scan()
     {
-        // Every PhpStorm window with a project path: the agent's "at work" test
-        // looks at all of them, not only the focused one.
+        // Every PhpStorm window with a project path: the cards sleep only when
+        // none is open, so all of them count, not only the focused one.
         const windows = [];
         let fallback = "";
         for (let row = 0; row < tasks.count; row++) {

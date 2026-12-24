@@ -3,7 +3,7 @@
     "KPlugin": {
         "Id": "org.jdmlabs.deck",
         "Name": "Deck",
-        "Description": "Git and Gulp, CircleCI and Pantheon — the four Deck cards as two tabbed pairs in one widget, following the project open in PhpStorm.",
+        "Description": "Git status and the gulp watcher side by side in one widget, following the project open in PhpStorm.",
         "Icon": "view-list-details",
         "Category": "Development Tools",
         "Authors": [

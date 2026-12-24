@@ -13,19 +13,19 @@ var palette = {
     muted: "#8a8a94"
 };
 
-/* Any status word from git/gulp/CircleCI/Pantheon → palette key. */
+/* Any status word from the Git, Lando and Gulp states → palette key. */
 function statusKey(status)
 {
     switch (String(status || "").toLowerCase()) {
-    case "success": case "succeeded": case "watching": case "ok": case "finished": case "clean":
+    case "ok": case "watching":
         return "ok";
-    case "running": case "compiling": case "starting": case "pending": case "created": case "queued": case "failing":
+    case "running": case "compiling":
         return "running";
-    case "on_hold": case "external": case "blocked":
+    case "external":
         return "hold";
-    case "failed": case "error": case "errored": case "unauthorized": case "infrastructure_fail": case "timedout": case "exited":
+    case "error": case "exited":
         return "error";
-    case "warning": case "warn": case "dirty": case "canceled": case "cancelled": case "retried":
+    case "warn":
         return "warn";
     default:
         return "muted";
@@ -85,17 +85,6 @@ function relTime(value, now)
     return d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0");
 }
 
-function duration(seconds)
-{
-    if (seconds === undefined || seconds === null || isNaN(seconds)) {
-        return "";
-    }
-    seconds = Math.round(seconds);
-    if (seconds < 60) return seconds + "s";
-    if (seconds < 3600) return Math.floor(seconds / 60) + "m " + (seconds % 60) + "s";
-    return Math.floor(seconds / 3600) + "h " + Math.floor((seconds % 3600) / 60) + "m";
-}
-
 function plural(n, word)
 {
     return n + " " + word + (n === 1 ? "" : "s");
@@ -113,11 +102,4 @@ function dirname(path)
     var s = String(path || "");
     var i = s.lastIndexOf("/");
     return i > 0 ? s.substring(0, i) : "";
-}
-
-/* Human title for a CircleCI/Pantheon state word. */
-function titleCase(word)
-{
-    var s = String(word || "").replace(/_/g, " ");
-    return s.charAt(0).toUpperCase() + s.slice(1);
 }

@@ -27,13 +27,13 @@ Item {
     property bool wrapLines: Plasmoid.configuration.wrapLines
     property int maxLines: Plasmoid.configuration.maxLines
     property bool idleWhenNoProject: Plasmoid.configuration.idleWhenNoProject
-    // Polling pauses while the card is hidden (a background tab of the Deck widget).
+    // Polling pauses while the card is hidden.
     property bool polling: root.visible
     readonly property string statusWord: root.state === "offline" || root.noProject ? "muted" : root.state
 
     readonly property var gulp: client.payload
     readonly property bool noProject: root.idleWhenNoProject && client.online
-        && gulp !== null && !!gulp.work && gulp.work.reported === true && gulp.work.windows === 0
+        && gulp !== null && !!gulp.ide && gulp.ide.reported === true && gulp.ide.windows === 0
     readonly property string state: client.online && gulp ? (gulp.state || "stopped") : "offline"
     readonly property bool running: state === "watching" || state === "compiling" || state === "error"
     readonly property var project: gulp && gulp.project ? gulp.project : null
