@@ -44,7 +44,17 @@ let
     # One declared interpreter for shebangs, one-liners, Claude Code sessions
     # and PhpStorm's Python Portable plugin (exposed at /etc/jetbrains/python
     # below).
-    systemPython = pkgs.python3.withPackages (p: [ p.cryptography p.pip ]);
+    #
+    # The doc override is temporary (2026-12-25): Python 3.14.11's conf.py names
+    # its search scorer relative to Doc/, but nixpkgs runs sphinx one level up
+    # (nixpkgs#607229). Go back to the bare env once that is fixed.
+    systemPython = let
+        env = pkgs.python3.withPackages (p: [ p.cryptography p.pip ]);
+    in env // {
+        doc = env.doc.overrideAttrs {
+            preBuildSphinx = "[ -e tools ] || ln -s Doc/tools tools";
+        };
+    };
 
     # --- Package Categories ---
     pkgsByCategories = {
@@ -94,6 +104,15 @@ let
             ffmpeg-full
             figma-linux
             flacon
+            # Flacon's encoders/decoders. Its wrapper has them on PATH, but Flacon saves absolute paths in
+            # ~/.config/flacon/flacon.conf (/run/current-system/sw/bin/…) and never looks past a saved one.
+            flac
+            lame
+            monkeys-audio
+            opus-tools
+            sox
+            ttaenc
+            wavpack
             imagemagick
             inkscape
             # uosc commented out 2026-12-17: its control bar puts subtitles behind a track menu, where the

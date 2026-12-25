@@ -56,6 +56,15 @@
                     });
             })
 
+            # proton-vpn 4.22.0 fails pythonMetadataCheckPhase: upstream's Python
+            # project is "proton-vpn-gtk-app", not the derivation's pname. Same
+            # change as nixpkgs#607213; drop this once that is in the channel.
+            (final: prev: {
+                proton-vpn = prev.proton-vpn.overrideAttrs {
+                    dontCheckPythonMetadata = true;
+                };
+            })
+
             # Disable Vulkan for Chrome — incompatible with
             # --ozone-platform=wayland (NIXOS_OZONE_WL=1).
             # plasmaSupport puts Qt 6 + plasma-integration on the wrapper's
