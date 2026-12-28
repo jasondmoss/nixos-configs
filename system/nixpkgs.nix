@@ -34,11 +34,7 @@
 
             (import ../../overlays/default.nix)
 
-            # rar 7.23 is a prebuilt binary; autoPatchelfHook with patchelf 0.19.2
-            # leaves rar/unrar segfaulting on every run (same regression as
-            # nvidia-smi, nixpkgs#576412). Ark's clirar plugin ignores the crash
-            # and reports success, so "Extract and trash archive" trashed RARs
-            # unextracted. Pin patchelf 0.15.2 for this build, as nixpkgs does
+            # Pin patchelf 0.15.2 for this build, as nixpkgs does
             # for CUDA redists. Guarded on 0.19.2, so it goes inert once patchelf
             # moves.
             (final: prev: {
