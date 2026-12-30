@@ -28,7 +28,8 @@ if [ -f manifest.json ] && grep -q "\"version\": \"$VERSION\"" manifest.json; th
     exit 0
 fi
 
-## This package carries local patches for upstream bugs (see default.nix).
+## This package may carry local patches for upstream bugs (see default.nix;
+## none are active since v0.15.0, hence nullglob).
 ## A version bump that silently invalidates them would break the next
 ## rebuild, so dry-run every patch against the new tree first and refuse the
 ## bump if any no longer applies — nxmanifest then keeps the current pin and
@@ -39,6 +40,7 @@ trap 'rm -rf "$WORKDIR"' EXIT
 curl -fsSL "https://github.com/$OWNER/$REPO/archive/refs/tags/v$VERSION.tar.gz" \
     | tar -xz -C "$WORKDIR" --strip-components=1
 
+shopt -s nullglob
 for PATCHFILE in patches/*.patch; do
     if ! patch -p1 --dry-run --force --directory="$WORKDIR" < "$PATCHFILE" > /dev/null 2>&1; then
         echo "krema: $PATCHFILE no longer applies to v$VERSION — keeping the current pin." >&2

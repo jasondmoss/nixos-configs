@@ -3,15 +3,16 @@
     wrapQtAppsHook, spirv-tools, qtbase, qtdeclarative, qtshadertools, kconfig,
     kcoreaddons, kdbusaddons, ki18n, kglobalaccel, kcolorscheme, kiconthemes,
     kcrash, kxmlgui, kservice, kwindowsystem, kirigami, kirigami-addons,
-    layer-shell-qt, plasma-workspace, kpipewire, wayland, wayland-protocols,
+    kguiaddons, layer-shell-qt, plasma-workspace, kpipewire, pulseaudio-qt, wayland,
+    wayland-protocols,
 }:
 
 let
     ## Upstream release tags on GitHub. Version + hash come from manifest.json
     ## — refresh it with ./update.sh (same workflow as packages/claude-desktop
-    ## and packages/vivaldi-snapshot), then rebuild. update.sh dry-runs the
-    ## patches below against each candidate tag and refuses to bump past a tag
-    ## they no longer apply to.
+    ## and packages/vivaldi-snapshot), then rebuild. update.sh dry-runs every
+    ## patches/*.patch against each candidate tag and refuses to bump past a
+    ## tag they no longer apply to.
     manifest = lib.importJSON ./manifest.json;
 in stdenv.mkDerivation (finalAttrs: {
     pname = "krema";
@@ -25,21 +26,20 @@ in stdenv.mkDerivation (finalAttrs: {
         inherit (manifest) hash;
     };
 
-    # Upstream bugs (unreported as of v0.9.0; v0.9.0 fixed the vertical-dock
-    # hit-test axes and side-tooltip clipping that earlier patches carried):
-    #  0001 — updateHoveredItem() in main.qml bounds both sides of the icon on
-    #         the cross axis, so the strip between the icons and the screen
-    #         edge (panel padding, ~8px) is a dead zone and edge-slammed clicks
-    #         miss. Leave the screen-edge side unbounded on every edge.
-    #  0002 — DodgeWindows: the overlap-detection rect only anchors Y while the
-    #         dock hides (m_panelRefY). Vertical docks slide along X, so the
-    #         rect chased the panel off-screen → overlap vanished → dock came
-    #         back → infinite hide/show oscillation. Anchor X the same way.
-    # Remove once fixed upstream.
-    patches = [
-        ./patches/0001-dock-edge-strip-hit-testing.patch
-        ./patches/0002-vertical-dock-dodge-ref-position.patch
-    ];
+    # No local patches since v0.15.0 (2026-12-30). Both are kept as
+    # patches/*.patch.disabled, which update.sh skips:
+    #  0001 — the strip between the icons and the screen edge was a dead zone.
+    #         An icon's hit area now reaches the panel's edge (its indicator
+    #         space fills the padding). Checked on stock v0.15.0 with upstream's
+    #         QML test harness: hover and click land from the outermost pixel
+    #         on, on all four edges, at zoom 1 and 2.
+    #  0002 — DodgeWindows on vertical docks followed the panel off-screen and
+    #         oscillated. Upstream now takes the overlap rect from the dock's
+    #         resting place on every edge (setRestExtent, computeDockScreenRect).
+    # patches = [
+    #     ./patches/0001-dock-edge-strip-hit-testing.patch
+    #     ./patches/0002-vertical-dock-dodge-ref-position.patch
+    # ];
 
     # QML disk cache — left ON (2026-11-05). Krema's QML is a plain qrc
     # (qt_add_resources, no qmlcachegen), compiled at runtime into
@@ -79,6 +79,7 @@ in stdenv.mkDerivation (finalAttrs: {
         kdbusaddons
         ki18n
         kglobalaccel
+        kguiaddons         # since v0.15.0
         kcolorscheme
         kiconthemes
         kcrash
@@ -91,6 +92,7 @@ in stdenv.mkDerivation (finalAttrs: {
         layer-shell-qt
         plasma-workspace  # provides LibTaskManager / LibNotificationManager cmake configs
         kpipewire
+        pulseaudio-qt      # since v0.15.0: per-app volume and mute
 
         wayland
         wayland-protocols
