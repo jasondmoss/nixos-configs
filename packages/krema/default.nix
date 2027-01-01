@@ -4,7 +4,7 @@
     kcoreaddons, kdbusaddons, ki18n, kglobalaccel, kcolorscheme, kiconthemes,
     kcrash, kxmlgui, kservice, kwindowsystem, kirigami, kirigami-addons,
     kguiaddons, layer-shell-qt, plasma-workspace, kpipewire, pulseaudio-qt, wayland,
-    wayland-protocols,
+    wayland-protocols, pipewire, libepoxy, plasma-activities-stats,
 }:
 
 let
@@ -96,10 +96,22 @@ in stdenv.mkDerivation (finalAttrs: {
 
         wayland
         wayland-protocols
+
+        # Since v0.16.0: Krema's own renderer for the Acrylic and Liquid Glass
+        # backgrounds (a PipeWire stream of the screen behind the dock, drawn
+        # with OpenGL ES), and recent files in an app's context menu.
+        pipewire
+        libepoxy
+        plasma-activities-stats
     ];
 
     cmakeFlags = [
         (lib.cmakeBool "BUILD_TESTING" false)
+
+        # No KWin plugin: it only speeds up Acrylic and Liquid Glass, which
+        # Krema otherwise draws itself. Turning it on needs kwin, libdrm and
+        # vulkan-headers in buildInputs (see packages/stage-manager).
+        (lib.cmakeFeature "KREMA_MATERIAL_EFFECT" "OFF")
     ];
 
     meta = {
